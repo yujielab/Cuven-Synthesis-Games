@@ -245,7 +245,17 @@ struct GameLayout<Top: View, Bottom: View, Side: View>: View {
 
     private func mode(_ size: CGSize) -> String {
         if size.width > size.height * 1.15 { return "wide" }
-        return size.width / max(size.height, 1) > 0.6 ? "roomy" : "tall"
+        return prefersSideColumn(size) ? "roomy" : "tall"
+    }
+
+    /// Picks the portrait arrangement that gives the bigger jar: controls under the jar,
+    /// or in a 112pt column beside it (better on wide portrait screens such as the Duo inner display).
+    private func prefersSideColumn(_ size: CGSize) -> Bool {
+        let aspect = scene.size.width / max(scene.size.height, 1)
+        let topH: CGFloat = 100, bottomH: CGFloat = 72
+        let tallJar = min(size.width - 20, (size.height - topH - bottomH - 12) * aspect)
+        let roomyJar = min(size.width - 20 - 120, (size.height - topH - 6) * aspect)
+        return roomyJar > tallJar * 1.04
     }
 
     @ViewBuilder
@@ -264,7 +274,7 @@ struct GameLayout<Top: View, Bottom: View, Side: View>: View {
                     }
                     .frame(width: half - 18)
                 }
-            } else if geo.size.width / max(geo.size.height, 1) > 0.6 {
+            } else if prefersSideColumn(geo.size) {
                 // Short/wide portrait (iPhone Duo screens): controls in a column beside the jar.
                 VStack(spacing: 6) {
                     top()
