@@ -70,7 +70,6 @@ struct VersusBoard: View {
     let controller: VersusController
     @Environment(AppModel.self) private var app
     @State private var showPause = false
-    @State private var showEmotes = false
 
     private var c: VersusController { controller }
     private var me: Int { c.localSeat }
@@ -89,13 +88,13 @@ struct VersusBoard: View {
                 }
                 .padding(.top, 2)
             } bottom: {
-                myControls
+                VersusControlBar(controller: c)
             } side: {
                 HStack { RoundIconButton(icon: "pause.fill") { showPause = true }; Spacer() }
                 playerPanel(seat: opp, compact: false)
                 turnBanner
                 playerPanel(seat: me, compact: false)
-                myControls
+                VersusControlBar(controller: c)
             }
             if let t = c.toast {
                 VStack { ToastView(toast: t).padding(.top, 150); Spacer() }
@@ -228,73 +227,6 @@ struct VersusBoard: View {
         .glassEffect(.regular, in: .capsule)
     }
 
-    private var myControls: some View {
-        let myTurn = c.isMyTurn
-        let set = c.sets[me]
-        return HStack(spacing: 10) {
-            // piece choice
-            Button { c.toggleNext() } label: {
-                HStack(spacing: 6) {
-                    VStack(spacing: 1) {
-                        PieceView(tier: c.useNext ? c.pieces[me][1] : c.pieces[me][0], set: set, size: 42, seat: 0)
-                        Text("投这只").font(.system(size: 10, weight: .bold, design: .rounded))
-                    }
-                    Image(systemName: "arrow.left.arrow.right").font(.system(size: 13, weight: .bold)).opacity(0.6)
-                    VStack(spacing: 1) {
-                        PieceView(tier: c.useNext ? c.pieces[me][0] : c.pieces[me][1], set: set, size: 32, seat: 0).opacity(0.8)
-                        Text("点我交换").font(.system(size: 10, weight: .bold, design: .rounded))
-                    }
-                }
-                .foregroundStyle(Theme.ink)
-                .padding(.horizontal, 10).padding(.vertical, 6)
-                .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 18))
-            }
-            .buttonStyle(PressableStyle())
-            .disabled(!myTurn)
-            .opacity(myTurn ? 1 : 0.55)
-
-            Spacer(minLength: 0)
-            heroButton
-            if c.isOnline {
-                Button { showEmotes.toggle() } label: {
-                    Image(systemName: "face.smiling").font(.system(size: 20, weight: .bold)).foregroundStyle(Theme.ink)
-                        .frame(width: 44, height: 44).glassEffect(.regular.interactive(), in: .circle)
-                }
-                .popover(isPresented: $showEmotes) { emotePicker.presentationCompactAdaptation(.popover) }
-            }
-        }
-        .padding(.bottom, 4)
-    }
-
-    private var heroButton: some View {
-        let full = c.heroMeter[me] >= Match.heroMax
-        let crown = Catalog.shared.crown(of: c.sets[me])
-        return Button { c.callHero() } label: {
-            HStack(spacing: 6) {
-                CharacterBadge(info: crown, size: 34, showDisc: false)
-                Text(full ? "主角登场!" : "\(c.heroMeter[me])/\(Match.heroMax)")
-                    .font(.system(size: 13, weight: .heavy, design: .rounded))
-            }
-            .foregroundStyle(Theme.ink)
-            .padding(.horizontal, 12).padding(.vertical, 8)
-            .glassEffect(full ? .regular.tint(Color(hex: 0xFFD23F).opacity(0.55)).interactive() : .regular, in: .capsule)
-            .scaleEffect(full && c.canCallHero ? 1.06 : 1)
-            .animation(full ? .easeInOut(duration: 0.55).repeatForever() : .default, value: full && c.canCallHero)
-        }
-        .buttonStyle(PressableStyle())
-        .disabled(!c.canCallHero)
-    }
-
-    private var emotePicker: some View {
-        let emotes = VersusController.emotes
-        return HStack(spacing: 8) {
-            ForEach(Array(emotes.enumerated()), id: \.offset) { i, e in
-                Button(e) { c.sendEmote(i); showEmotes = false }.font(.system(size: 28))
-            }
-        }
-        .padding(10)
-    }
-
     // MARK: Overlays
 
     private var resultOverlay: some View {
@@ -341,4 +273,86 @@ struct VersusBoard: View {
         if c.isOnline { app.room = nil }
         app.popToRoot()
     }
+}
+
+/// My piece choice, hero button and emotes. Stacks vertically beside the jar on short screens.
+private struct VersusControlBar: View {
+    let controller: VersusController
+    @State private var showEmotes = false
+    @Environment(\.verticalControls) private var vertical
+
+    private var c: VersusController { controller }
+    private var me: Int { c.localSeat }
+
+    var body: some View {
+        let myTurn = c.isMyTurn
+        let set = c.sets[me]
+        let layout = vertical ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
+        let choiceLayout = vertical ? AnyLayout(VStackLayout(spacing: 4)) : AnyLayout(HStackLayout(spacing: 6))
+        return layout {
+            // piece choice
+            Button { c.toggleNext() } label: {
+                choiceLayout {
+                    VStack(spacing: 1) {
+                        PieceView(tier: c.useNext ? c.pieces[me][1] : c.pieces[me][0], set: set, size: 42, seat: 0)
+                        Text("投这只").font(.system(size: 10, weight: .bold, design: .rounded))
+                    }
+                    Image(systemName: vertical ? "arrow.up.arrow.down" : "arrow.left.arrow.right")
+                        .font(.system(size: 13, weight: .bold)).opacity(0.6)
+                    VStack(spacing: 1) {
+                        PieceView(tier: c.useNext ? c.pieces[me][0] : c.pieces[me][1], set: set, size: 32, seat: 0).opacity(0.8)
+                        Text("点我交换").font(.system(size: 10, weight: .bold, design: .rounded))
+                    }
+                }
+                .foregroundStyle(Theme.ink)
+                .padding(.horizontal, 10).padding(.vertical, 6)
+                .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 18))
+            }
+            .buttonStyle(PressableStyle())
+            .disabled(!myTurn)
+            .opacity(myTurn ? 1 : 0.55)
+
+            if !vertical { Spacer(minLength: 0) }
+            heroButton
+            if c.isOnline {
+                Button { showEmotes.toggle() } label: {
+                    Image(systemName: "face.smiling").font(.system(size: 20, weight: .bold)).foregroundStyle(Theme.ink)
+                        .frame(width: 44, height: 44).glassEffect(.regular.interactive(), in: .circle)
+                }
+                .popover(isPresented: $showEmotes) { emotePicker.presentationCompactAdaptation(.popover) }
+            }
+        }
+        .padding(.bottom, 4)
+    }
+
+    private var heroButton: some View {
+        let full = c.heroMeter[me] >= Match.heroMax
+        let crown = Catalog.shared.crown(of: c.sets[me])
+        let layout = vertical ? AnyLayout(VStackLayout(spacing: 2)) : AnyLayout(HStackLayout(spacing: 6))
+        return Button { c.callHero() } label: {
+            layout {
+                CharacterBadge(info: crown, size: vertical ? 44 : 34, showDisc: false)
+                Text(full ? "主角登场!" : "\(c.heroMeter[me])/\(Match.heroMax)")
+                    .font(.system(size: 13, weight: .heavy, design: .rounded))
+            }
+            .foregroundStyle(Theme.ink)
+            .padding(.horizontal, 12).padding(.vertical, 8)
+            .glassEffect(full ? .regular.tint(Color(hex: 0xFFD23F).opacity(0.55)).interactive() : .regular, in: .capsule)
+            .scaleEffect(full && c.canCallHero ? 1.06 : 1)
+            .animation(full ? .easeInOut(duration: 0.55).repeatForever() : .default, value: full && c.canCallHero)
+        }
+        .buttonStyle(PressableStyle())
+        .disabled(!c.canCallHero)
+    }
+
+    private var emotePicker: some View {
+        let emotes = VersusController.emotes
+        return HStack(spacing: 8) {
+            ForEach(Array(emotes.enumerated()), id: \.offset) { i, e in
+                Button(e) { c.sendEmote(i); showEmotes = false }.font(.system(size: 28))
+            }
+        }
+        .padding(10)
+    }
+
 }

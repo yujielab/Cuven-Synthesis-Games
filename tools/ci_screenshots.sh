@@ -12,6 +12,9 @@ UPLOAD="https://merge-party.cuven-team.workers.dev/ci/shots"
 mkdir -p "$OUT"
 
 xcrun simctl list devicetypes > "$OUT/devicetypes.txt"
+# Discover any fold / posture controls for foldable simulators (iPhone Duo).
+{ echo "== simctl help"; xcrun simctl help 2>&1; for c in io ui fold posture hinge; do echo "== simctl $c help"; xcrun simctl help "$c" 2>&1 | head -60; done; } > "$OUT/simctl-help.txt" 2>&1 || true
+grep -iE "fold|posture|hinge|display|unfold" "$OUT/simctl-help.txt" | head -40 || true
 xcrun simctl list runtimes > "$OUT/runtimes.txt"
 cat "$OUT/runtimes.txt"
 
@@ -103,6 +106,7 @@ PHONE=$(pick_type '^iPhone 1[6-9]( Pro)?$')
 DUO=$(pick_type 'iPhone Duo')
 echo "Phone: $PHONE  Duo: $DUO"
 upload "$OUT/devicetypes.txt" "devicetypes.txt"
+upload "$OUT/simctl-help.txt" "simctl-help.txt"
 run_device duo "$DUO"
 run_device phone "$PHONE"
 ls -la "$OUT"

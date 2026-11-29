@@ -94,16 +94,7 @@ struct SoloGameView: View {
     }
 
     private func bottomBar(_ c: SoloController) -> some View {
-        HStack(spacing: 10) {
-            if c.danger > 0 {
-                Label("危险!", systemImage: "exclamationmark.triangle.fill")
-                    .font(.system(size: 14, weight: .heavy, design: .rounded))
-                    .foregroundStyle(.red)
-            }
-            Spacer()
-            heroButton(c)
-        }
-        .padding(.bottom, 4)
+        SoloBottomBar(controller: c, set: set)
     }
 
     private func piecesPanel(_ c: SoloController) -> some View {
@@ -122,7 +113,7 @@ struct SoloGameView: View {
         .glassEffect(.regular, in: .rect(cornerRadius: 20))
     }
 
-    private func heroButton(_ c: SoloController) -> some View {
+    func heroButton(_ c: SoloController) -> some View {
         let full = c.heroMeter >= SoloGame.heroMax
         let crown = Catalog.shared.crown(of: set)
         return Button {
@@ -164,5 +155,50 @@ struct SoloGameView: View {
             .padding(30)
             .background(RoundedRectangle(cornerRadius: 28).fill(Theme.cream))
         }
+    }
+}
+
+/// Danger hint + hero button; stacks vertically when placed beside the jar.
+private struct SoloBottomBar: View {
+    let controller: SoloController
+    let set: String
+    @Environment(\.verticalControls) private var vertical
+
+    var body: some View {
+        let c = controller
+        let full = c.heroMeter >= SoloGame.heroMax
+        let crown = Catalog.shared.crown(of: set)
+        let layout = vertical ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
+        layout {
+            if c.danger > 0 {
+                Label("危险!", systemImage: "exclamationmark.triangle.fill")
+                    .font(.system(size: 14, weight: .heavy, design: .rounded))
+                    .foregroundStyle(.red)
+            }
+            if !vertical { Spacer() }
+            Button { c.callHero() } label: {
+                let inner = vertical ? AnyLayout(VStackLayout(spacing: 4)) : AnyLayout(HStackLayout(spacing: 8))
+                inner {
+                    CharacterBadge(info: crown, size: vertical ? 44 : 36, showDisc: false)
+                    VStack(alignment: vertical ? .center : .leading, spacing: 3) {
+                        Text(full ? "呼叫\(crown?.name ?? "主角")!" : "主角能量")
+                            .font(.system(size: 13, weight: .heavy, design: .rounded))
+                            .lineLimit(1).minimumScaleFactor(0.7)
+                        MeterBar(value: Double(c.heroMeter) / Double(SoloGame.heroMax), color: Color(hex: 0xF5B700),
+                                 height: 6, glowing: full)
+                            .frame(width: vertical ? 76 : 90)
+                    }
+                }
+                .foregroundStyle(Theme.ink)
+                .padding(.horizontal, 12).padding(.vertical, 8)
+                .glassEffect(full ? .regular.tint(Color(hex: 0xFFD23F).opacity(0.5)).interactive() : .regular,
+                             in: .rect(cornerRadius: 20))
+                .scaleEffect(full ? 1.04 : 1)
+                .animation(full ? .easeInOut(duration: 0.6).repeatForever() : .default, value: full)
+            }
+            .buttonStyle(PressableStyle())
+            .disabled(!full)
+        }
+        .padding(.bottom, 4)
     }
 }

@@ -209,6 +209,18 @@ struct JarView: View {
     }
 }
 
+private struct VerticalControlsKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// True when the in-game controls sit in a narrow column beside the jar.
+    var verticalControls: Bool {
+        get { self[VerticalControlsKey.self] }
+        set { self[VerticalControlsKey.self] = newValue }
+    }
+}
+
 /// Lays out jar + HUD for portrait phones, and side-by-side on wide screens
 /// (iPhone Duo inner screen / landscape) with the jar kept off the centre crease.
 struct GameLayout<Top: View, Bottom: View, Side: View>: View {
@@ -233,6 +245,18 @@ struct GameLayout<Top: View, Bottom: View, Side: View>: View {
                     }
                     .frame(width: half - 18)
                 }
+            } else if geo.size.width / max(geo.size.height, 1) > 0.6 {
+                // Short/wide portrait (iPhone Duo screens): controls in a column beside the jar.
+                VStack(spacing: 6) {
+                    top()
+                    HStack(alignment: .bottom, spacing: 8) {
+                        JarView(scene: scene).frame(maxWidth: .infinity, maxHeight: .infinity)
+                        bottom()
+                            .environment(\.verticalControls, true)
+                            .frame(width: 112)
+                    }
+                }
+                .padding(.horizontal, 10)
             } else {
                 VStack(spacing: 6) {
                     top()
