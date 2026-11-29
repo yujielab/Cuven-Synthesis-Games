@@ -10,6 +10,7 @@ struct MergePartyApp: App {
         WindowGroup {
             RootView()
                 .environment(app)
+                .modifier(DebugCanvas())
                 .onAppear {
                     SoundEngine.shared.start()
                     Haptics.shared.prepare()

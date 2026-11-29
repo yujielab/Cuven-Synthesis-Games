@@ -1,5 +1,6 @@
 import MergeCore
 import Foundation
+import SwiftUI
 
 /// Launch arguments used by CI to capture screenshots, e.g.
 /// `xcrun simctl launch <udid> com.cuven.mergeparty -uiScreen versus -uiAutoplay YES -uiTurns 4`.
@@ -11,6 +12,14 @@ enum DebugLaunch {
     static var autoplay: Bool { d.bool(forKey: "uiAutoplay") }
     static var turns: Int? { let v = d.integer(forKey: "uiTurns"); return v > 0 ? v : nil }
     static var set: String { d.string(forKey: "uiSet") ?? "A" }
+    /// Lay the whole app out at this logical size (e.g. "951x669") and scale it to fit,
+    /// to check layouts for screens the simulator cannot show (iPhone Duo inner display).
+    static var canvas: CGSize? {
+        guard let v = d.string(forKey: "uiCanvas") else { return nil }
+        let parts = v.lowercased().split(separator: "x").compactMap { Double($0) }
+        guard parts.count == 2, parts[0] > 0, parts[1] > 0 else { return nil }
+        return CGSize(width: parts[0], height: parts[1])
+    }
 
     static func apply(_ app: AppModel) {
         guard let s = screen else { return }
@@ -29,6 +38,27 @@ enum DebugLaunch {
         case "lobby": app.path = [.onlineLobby]
         case "settings": app.path = [.settings]
         default: break
+        }
+    }
+}
+
+/// Renders content at `DebugLaunch.canvas` size, scaled to fit the real window.
+struct DebugCanvas: ViewModifier {
+    func body(content: Content) -> some View {
+        if let size = DebugLaunch.canvas {
+            GeometryReader { geo in
+                let s = min(geo.size.width / size.width, geo.size.height / size.height)
+                content
+                    .frame(width: size.width, height: size.height)
+                    .clipped()
+                    .border(Color.black.opacity(0.4), width: 2)
+                    .scaleEffect(s)
+                    .frame(width: geo.size.width, height: geo.size.height)
+            }
+            .background(Color.gray.opacity(0.3))
+            .ignoresSafeArea()
+        } else {
+            content
         }
     }
 }

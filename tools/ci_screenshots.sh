@@ -126,13 +126,29 @@ run_device() {
   xcrun simctl shutdown "$udid" || true
 }
 
+# Layout checks at iPhone Duo screen sizes (inner landscape / inner portrait / outer),
+# rendered through the app's -uiCanvas option on a regular simulator.
+run_canvas() {
+  local type="$1" rt udid
+  rt=$(runtime_for "$type")
+  udid=$(xcrun simctl create "shots-canvas" "$type" "$rt") || return
+  xcrun simctl boot "$udid"
+  xcrun simctl bootstatus "$udid" -b >/dev/null
+  xcrun simctl install "$udid" "$APP"
+  for c in 951x669 669x951 466x678; do
+    shoot "$udid" "canvas$c" versus 40 -uiAutoplay YES -uiSet C -uiCanvas "$c"
+    shoot "$udid" "canvas$c" solo 22 -uiAutoplay YES -uiSet A -uiCanvas "$c"
+  done
+  shoot "$udid" "canvas951x669" home 6 -uiCanvas 951x669
+  xcrun simctl shutdown "$udid" || true
+}
+
 PHONE=$(pick_type '^iPhone 1[6-9]( Pro)?$')
 DUO=$(pick_type 'iPhone Duo')
 echo "Phone: $PHONE  Duo: $DUO"
 upload "$OUT/devicetypes.txt" "devicetypes.txt"
 upload "$OUT/simctl-help.txt" "simctl-help.txt"
-run_device duoin "$DUO" inner
-run_device duoland "$DUO" inner-land
 run_device duo "$DUO"
 run_device phone "$PHONE"
+run_canvas "$PHONE"
 ls -la "$OUT"
