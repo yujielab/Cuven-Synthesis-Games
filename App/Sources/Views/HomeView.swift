@@ -13,6 +13,7 @@ struct HomeView: View {
                     header
                     crowns
                     rankCard
+                    dailyCard
                     VStack(spacing: 12) {
                         BigButton(title: "联机对战", subtitle: "和好友轮流投放 · 抢对方的角色", icon: "person.2.fill",
                                   tint: Color(hex: 0xFF7A59)) { app.open(.setPicker(.online)) }
@@ -86,6 +87,33 @@ struct HomeView: View {
         .foregroundStyle(Theme.ink)
         .padding(14)
         .glassEffect(.regular, in: .rect(cornerRadius: 20))
+    }
+
+    private var dailyCard: some View {
+        let day = Daily.dayKey()
+        let set = Daily.set(day)
+        let best = app.profile.dailyBest[day]
+        return Button {
+            SoundEngine.shared.tap()
+            app.open(.solo(set: set, daily: true))
+        } label: {
+            HStack(spacing: 12) {
+                CharacterBadge(info: Catalog.shared.crown(of: set), size: 44)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("每日挑战 · \(Theme.setShortName(set))").font(.system(size: 15, weight: .heavy, design: .rounded))
+                    Text(best.map { "今日最高 \($0) 分 · 连续 \(app.profile.dailyStreak) 天" } ?? "今天还没挑战 · 全员同一副牌")
+                        .font(.system(size: 12, weight: .medium, design: .rounded)).opacity(0.7)
+                }
+                Spacer()
+                Image(systemName: best == nil ? "calendar.badge.exclamationmark" : "calendar.badge.checkmark")
+                    .font(.system(size: 20, weight: .bold))
+                    .foregroundStyle(best == nil ? Theme.accent : Color(hex: 0x5CC46B))
+            }
+            .foregroundStyle(Theme.ink)
+            .padding(12)
+            .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 20))
+        }
+        .buttonStyle(PressableStyle())
     }
 
     private func smallButton(_ title: String, icon: String, action: @escaping () -> Void) -> some View {

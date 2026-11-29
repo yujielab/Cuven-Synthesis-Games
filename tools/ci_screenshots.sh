@@ -22,6 +22,17 @@ rs.sort(key=lambda r: [int(x) for x in r["version"].split(".")])
 print(rs[-1]["identifier"])')
 echo "Runtime: $RUNTIME"
 
+# Newest available iOS runtime that supports a given device type identifier.
+runtime_for() {
+  xcrun simctl list runtimes -j | python3 -c '
+import json, sys
+dt = sys.argv[1]
+rs = [r for r in json.load(sys.stdin)["runtimes"] if r.get("platform") == "iOS" and r.get("isAvailable")]
+ok = [r for r in rs if any(t.get("identifier") == dt for t in r.get("supportedDeviceTypes", []))] or rs
+ok.sort(key=lambda r: [int(x) for x in r["version"].split(".")])
+print(ok[-1]["identifier"])' "$1"
+}
+
 pick_type() {
   xcrun simctl list devicetypes -j | python3 -c '
 import json, re, sys
@@ -56,8 +67,10 @@ shoot() {
 run_device() {
   local tag="$1" type="$2"
   [ -z "$type" ] && { echo "no device type for $tag"; return; }
-  local udid
-  udid=$(xcrun simctl create "shots-$tag" "$type" "$RUNTIME")
+  local udid rt
+  rt=$(runtime_for "$type")
+  echo "Creating $tag ($type) on $rt"
+  udid=$(xcrun simctl create "shots-$tag" "$type" "$rt") || { echo "could not create $tag"; return; }
   xcrun simctl boot "$udid"
   xcrun simctl bootstatus "$udid" -b >/dev/null
   xcrun simctl status_bar "$udid" override --time "9:41" --batteryLevel 100 --cellularBars 4 >/dev/null 2>&1 || true
@@ -76,6 +89,6 @@ PHONE=$(pick_type '^iPhone 1[6-9]( Pro)?$')
 DUO=$(pick_type 'iPhone Duo')
 echo "Phone: $PHONE  Duo: $DUO"
 upload "$OUT/devicetypes.txt" "devicetypes.txt"
-run_device phone "$PHONE"
 run_device duo "$DUO"
+run_device phone "$PHONE"
 ls -la "$OUT"
