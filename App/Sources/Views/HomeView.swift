@@ -8,34 +8,65 @@ struct HomeView: View {
     var body: some View {
         ZStack {
             PlayfulBackground()
-            ScrollView(.vertical, showsIndicators: false) {
-                VStack(spacing: 18) {
-                    header
-                    crowns
-                    rankCard
-                    dailyCard
-                    VStack(spacing: 12) {
-                        BigButton(title: "联机对战", subtitle: "和好友轮流投放 · 抢对方的角色", icon: "person.2.fill",
-                                  tint: Color(hex: 0xFF7A59)) { app.open(.setPicker(.online)) }
-                        BigButton(title: "人机对战", subtitle: "和电脑练习「合成占领」", icon: "cpu.fill",
-                                  tint: Color(hex: 0x8F7BEA)) { app.open(.setPicker(.versusAI)) }
-                        BigButton(title: "单人经典", subtitle: "一直合成到罐子满为止", icon: "star.fill",
-                                  tint: Color(hex: 0x4CB6E8)) { app.open(.setPicker(.solo)) }
+            GeometryReader { geo in
+                if geo.size.width > geo.size.height * 1.15 {
+                    // Wide screens (iPhone Duo inner display, landscape): two columns,
+                    // with a gap down the middle for the fold.
+                    HStack(alignment: .center, spacing: 40) {
+                        VStack(spacing: 14) {
+                            header
+                            crowns
+                            rankCard
+                            dailyCard
+                        }
+                        .frame(maxWidth: 400)
+                        VStack(spacing: 12) {
+                            modeButtons
+                            smallButtons
+                        }
+                        .frame(maxWidth: 400)
                     }
-                    HStack(spacing: 12) {
-                        smallButton("图鉴", icon: "book.fill") { app.open(.album) }
-                        smallButton("玩法", icon: "questionmark.circle.fill") { app.showTutorial = true }
-                        smallButton("设置", icon: "gearshape.fill") { app.open(.settings) }
+                    .padding(.horizontal, 24)
+                    .frame(width: geo.size.width, height: geo.size.height)
+                } else {
+                    ScrollView(.vertical, showsIndicators: false) {
+                        VStack(spacing: 18) {
+                            header
+                            crowns
+                            rankCard
+                            dailyCard
+                            modeButtons
+                            smallButtons
+                        }
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 16)
+                        .frame(maxWidth: 560)
+                        .frame(maxWidth: .infinity)
                     }
                 }
-                .padding(.horizontal, 20)
-                .padding(.vertical, 16)
-                .frame(maxWidth: 560)
-                .frame(maxWidth: .infinity)
             }
         }
         .toolbar(.hidden, for: .navigationBar)
         .onAppear { bob = true }
+    }
+
+    private var modeButtons: some View {
+        VStack(spacing: 12) {
+            BigButton(title: "联机对战", subtitle: "和好友轮流投放 · 抢对方的角色", icon: "person.2.fill",
+                      tint: Color(hex: 0xFF7A59)) { app.open(.setPicker(.online)) }
+            BigButton(title: "人机对战", subtitle: "和电脑练习「合成占领」", icon: "cpu.fill",
+                      tint: Color(hex: 0x8F7BEA)) { app.open(.setPicker(.versusAI)) }
+            BigButton(title: "单人经典", subtitle: "一直合成到罐子满为止", icon: "star.fill",
+                      tint: Color(hex: 0x4CB6E8)) { app.open(.setPicker(.solo)) }
+        }
+    }
+
+    private var smallButtons: some View {
+        HStack(spacing: 12) {
+            smallButton("图鉴", icon: "book.fill") { app.open(.album) }
+            smallButton("玩法", icon: "questionmark.circle.fill") { app.showTutorial = true }
+            smallButton("设置", icon: "gearshape.fill") { app.open(.settings) }
+        }
     }
 
     private var header: some View {

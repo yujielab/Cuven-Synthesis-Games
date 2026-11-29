@@ -271,6 +271,9 @@ struct GameLayout<Top: View, Bottom: View, Side: View>: View {
                     ScrollView(.vertical, showsIndicators: false) {
                         VStack(spacing: 14) { side() }
                             .padding(.vertical, 16)
+                            .padding(.trailing, 16)
+                            .frame(maxWidth: 460)
+                            .frame(minHeight: geo.size.height, alignment: .center)
                     }
                     .frame(width: half - 18)
                 }

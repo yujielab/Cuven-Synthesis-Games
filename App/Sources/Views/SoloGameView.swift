@@ -19,9 +19,9 @@ struct SoloGameView: View {
                 } bottom: {
                     bottomBar(c)
                 } side: {
-                    topBar(c)
+                    topBar(c, showNext: false)
                     piecesPanel(c)
-                    heroButton(c)
+                    SoloBottomBar(controller: c, set: set)
                 }
                 if let t = c.toast {
                     VStack { ToastView(toast: t).padding(.top, 70); Spacer() }
@@ -66,7 +66,7 @@ struct SoloGameView: View {
         }
     }
 
-    private func topBar(_ c: SoloController) -> some View {
+    private func topBar(_ c: SoloController, showNext: Bool = true) -> some View {
         HStack(spacing: 10) {
             RoundIconButton(icon: "pause.fill") {
                 c.paused = true
@@ -82,12 +82,14 @@ struct SoloGameView: View {
                 Text(daily ? "今日最高" : "最高").font(.system(size: 11, weight: .bold, design: .rounded)).opacity(0.6)
                 Text("\(max(c.best, c.score))").font(.system(size: 18, weight: .heavy, design: .rounded))
             }
-            VStack(spacing: 2) {
-                Text("下一只").font(.system(size: 10, weight: .bold, design: .rounded)).opacity(0.6)
-                PieceView(tier: c.next, set: set, size: 40)
+            if showNext {
+                VStack(spacing: 2) {
+                    Text("下一只").font(.system(size: 10, weight: .bold, design: .rounded)).opacity(0.6)
+                    PieceView(tier: c.next, set: set, size: 40)
+                }
+                .padding(6)
+                .glassEffect(.regular, in: .rect(cornerRadius: 14))
             }
-            .padding(6)
-            .glassEffect(.regular, in: .rect(cornerRadius: 14))
         }
         .foregroundStyle(Theme.ink)
         .padding(.top, 4)
@@ -98,16 +100,17 @@ struct SoloGameView: View {
     }
 
     private func piecesPanel(_ c: SoloController) -> some View {
-        HStack(spacing: 16) {
-            VStack(spacing: 4) {
-                Text("当前").font(.system(size: 12, weight: .bold, design: .rounded)).opacity(0.6)
+        HStack(alignment: .bottom, spacing: 22) {
+            VStack(spacing: 8) {
                 PieceView(tier: c.current, set: set, size: 64)
+                Text("当前").font(.system(size: 12, weight: .bold, design: .rounded)).opacity(0.6)
             }
-            VStack(spacing: 4) {
-                Text("下一只").font(.system(size: 12, weight: .bold, design: .rounded)).opacity(0.6)
+            VStack(spacing: 8) {
                 PieceView(tier: c.next, set: set, size: 48)
+                Text("下一只").font(.system(size: 12, weight: .bold, design: .rounded)).opacity(0.6)
             }
         }
+        .padding(.top, 12)
         .foregroundStyle(Theme.ink)
         .padding(14)
         .glassEffect(.regular, in: .rect(cornerRadius: 20))
