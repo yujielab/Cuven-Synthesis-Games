@@ -126,6 +126,14 @@ enum Theme {
         }
     }
 
+    static func setShortName(_ set: String) -> String {
+        switch set {
+        case "A": "睡衣派对"
+        case "B": "讨伐夜"
+        default: "点心铺"
+        }
+    }
+
     static func setEmoji(_ set: String) -> String {
         switch set {
         case "A": "☁️"

@@ -57,29 +57,24 @@ private struct TutorialPage: View {
     }
 }
 
-/// Two grey rings meet and become a green one.
+/// Two tier-1 characters meet and become a tier-2 one.
 private struct MergeDemo: View {
-    @State private var t = false
     var body: some View {
         TimelineView(.animation) { tl in
             let phase = tl.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2.4) / 2.4
             ZStack {
                 if phase < 0.5 {
                     let x = 70 * (1 - phase * 2)
-                    ring(1, 60).offset(x: -x)
-                    ring(1, 60).offset(x: x)
+                    CharacterBadge(info: Catalog.shared.character(set: "A", tier: 1), size: 70).offset(x: -x)
+                    CharacterBadge(info: Catalog.shared.character(set: "A", tier: 1), size: 70).offset(x: x)
                 } else {
                     let s = phase < 0.6 ? 0.7 + (phase - 0.5) * 5 : 1.0
-                    ring(2, 76).scaleEffect(s)
-                    Text("合成!").font(.system(size: 20, weight: .black, design: .rounded))
-                        .foregroundStyle(Theme.tierSwiftUI(2)).offset(y: -70)
+                    CharacterBadge(info: Catalog.shared.character(set: "A", tier: 2), size: 92).scaleEffect(s)
+                    Text("灰 + 灰 = 绿!").font(.system(size: 20, weight: .black, design: .rounded))
+                        .foregroundStyle(Theme.tierSwiftUI(2)).offset(y: -80)
                 }
             }
         }
-    }
-    private func ring(_ tier: Int, _ size: CGFloat) -> some View {
-        Circle().fill(.white.opacity(0.7)).overlay(Circle().strokeBorder(Theme.tierSwiftUI(tier), lineWidth: 6))
-            .frame(width: size, height: size)
     }
 }
 
@@ -108,26 +103,24 @@ private struct TurnDemo: View {
     }
 }
 
-/// A red ring turns blue when merged on your turn.
+/// Your piece lands on the opponent's same-tier piece: the result is yours.
 private struct CaptureDemo: View {
     var body: some View {
         TimelineView(.animation) { tl in
-            let phase = tl.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2.4) / 2.4
+            let phase = tl.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2.6) / 2.6
             ZStack {
                 if phase < 0.5 {
-                    disc(seat: 1, tier: 4, size: 70).offset(y: 40)
-                    disc(seat: 0, tier: 4, size: 70).offset(y: -100 + 140 * phase * 2 * 0.72)
+                    CharacterBadge(info: Catalog.shared.character(set: "B", tier: 4), size: 74, seat: 1).offset(y: 40)
+                    CharacterBadge(info: Catalog.shared.character(set: "C", tier: 4), size: 74, seat: 0)
+                        .offset(y: -100 + 140 * phase * 2 * 0.72)
                 } else {
-                    disc(seat: 0, tier: 5, size: 86).offset(y: 30).scaleEffect(phase < 0.6 ? 0.8 + (phase - 0.5) * 2 : 1)
+                    CharacterBadge(info: Catalog.shared.character(set: "C", tier: 5), size: 92, seat: 0)
+                        .offset(y: 30).scaleEffect(phase < 0.6 ? 0.8 + (phase - 0.5) * 2 : 1)
                     Text("抢到了!").font(.system(size: 22, weight: .black, design: .rounded))
-                        .foregroundStyle(Theme.seatSwiftUI(0)).offset(y: -50)
+                        .foregroundStyle(Theme.seatSwiftUI(0)).offset(y: -55)
                 }
             }
         }
-    }
-    private func disc(seat: Int, tier: Int, size: CGFloat) -> some View {
-        Circle().fill(Theme.seatSwiftUI(seat).opacity(0.35)).overlay(Circle().strokeBorder(Theme.tierSwiftUI(tier), lineWidth: 6))
-            .frame(width: size, height: size)
     }
 }
 

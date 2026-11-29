@@ -109,9 +109,9 @@ struct SetPickerView: View {
                 }
                 // tier ladder
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 4) {
+                    HStack(spacing: 1) {
                         ForEach(1...12, id: \.self) { tier in
-                            CharacterBadge(info: Catalog.shared.character(set: set.id, tier: tier), size: 34,
+                            CharacterBadge(info: Catalog.shared.character(set: set.id, tier: tier), size: 27,
                                            locked: !app.profile.isUnlocked(Catalog.shared.character(set: set.id, tier: tier)!) && tier > 5)
                         }
                     }

@@ -49,6 +49,53 @@ final class TextureFactory {
         }
     }
 
+    /// Soft fill under a character (seat colour in versus, faint white in solo).
+    func disc(seat: Int?) -> SKTexture {
+        make("disc-\(seat ?? -1)", size: 128) { c, s in
+            let rect = CGRect(x: 6, y: 6, width: s - 12, height: s - 12)
+            let fill: UIColor = seat.map { Theme.seatColor($0).withAlphaComponent(0.34) }
+                ?? UIColor.white.withAlphaComponent(0.22)
+            c.setFillColor(fill.cgColor)
+            c.fillEllipse(in: rect)
+        }
+    }
+
+    /// Tier-coloured outline drawn ON TOP of the character, exactly on its body circle,
+    /// with a thin white halo so it reads on any sprite colour.
+    func outline(tier: Int, seat: Int? = nil, danger: Bool = false) -> SKTexture {
+        make("outline-\(tier)-\(seat ?? -1)-\(danger)", size: 160) { c, s in
+            let rect = CGRect(x: 10, y: 10, width: s - 20, height: s - 20)
+            // Outer band: owner colour in versus (blue = me, red = opponent), white halo in solo.
+            if let seat {
+                c.setLineWidth(15)
+                c.setStrokeColor(Theme.seatColor(seat).cgColor)
+                c.strokeEllipse(in: rect.insetBy(dx: -2, dy: -2))
+                c.setLineWidth(3)
+                c.setStrokeColor(UIColor.white.cgColor)
+                c.strokeEllipse(in: rect.insetBy(dx: 3.5, dy: 3.5))
+            } else {
+                c.setLineWidth(9)
+                c.setStrokeColor(UIColor.white.withAlphaComponent(0.85).cgColor)
+                c.strokeEllipse(in: rect)
+            }
+            c.setLineWidth(5.5)
+            if tier >= 12 && !danger {
+                let center = CGPoint(x: s / 2, y: s / 2)
+                let segments = 48
+                for k in 0..<segments {
+                    let a0 = CGFloat(k) / CGFloat(segments) * 2 * .pi
+                    let a1 = CGFloat(k + 1) / CGFloat(segments) * 2 * .pi + 0.02
+                    c.setStrokeColor(UIColor(hue: CGFloat(k) / CGFloat(segments), saturation: 0.8, brightness: 1, alpha: 1).cgColor)
+                    c.addArc(center: center, radius: rect.width / 2, startAngle: a0, endAngle: a1, clockwise: false)
+                    c.strokePath()
+                }
+            } else {
+                c.setStrokeColor((danger ? UIColor.systemRed : Theme.tierColor(max(tier, 1))).cgColor)
+                c.strokeEllipse(in: rect)
+            }
+        }
+    }
+
     /// Soft glow ring used for "same tier" / "can capture" highlights.
     func glow() -> SKTexture {
         make("glow", size: 128) { c, s in

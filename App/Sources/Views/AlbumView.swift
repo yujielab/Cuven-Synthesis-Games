@@ -18,7 +18,7 @@ struct AlbumView: View {
                     Text("合成出来、或在对战中从对手那里抢到，就会收录")
                         .font(.system(size: 13, weight: .medium, design: .rounded)).foregroundStyle(Theme.ink.opacity(0.7))
                     Picker("角色组", selection: $set) {
-                        ForEach(Catalog.shared.sets) { s in Text("\(Theme.setEmoji(s.id)) \(s.name)").tag(s.id) }
+                        ForEach(Catalog.shared.sets) { s in Text("\(Theme.setEmoji(s.id)) \(Theme.setShortName(s.id))").tag(s.id) }
                     }
                     .pickerStyle(.segmented)
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 10) {

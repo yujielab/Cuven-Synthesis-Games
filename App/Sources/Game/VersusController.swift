@@ -85,6 +85,7 @@ final class VersusController: JarSceneDriver {
         scene = JarScene(config: m.world.config, ownerSets: setup.sets, versus: true)
         scene.driver = self
         scene.showTierNumbers = app.settings.tierNumbers
+        scene.localSeat = 0
         beginTurn()
     }
 
@@ -98,6 +99,7 @@ final class VersusController: JarSceneDriver {
         scene = JarScene(config: m.world.config, ownerSets: setup.sets, versus: true)
         scene.driver = self
         scene.showTierNumbers = app.settings.tierNumbers
+        scene.localSeat = localSeat
         client.onMessage = { [weak self] m in self?.onServer(m) }
         beginTurn()
     }
@@ -459,6 +461,7 @@ final class VersusController: JarSceneDriver {
         if let snapshot { m.apply(snapshot) }
         match = m
         scene.ownerSets = setup.sets
+        scene.localSeat = localSeat
         scene.reset()
         finished = false
         winner = nil

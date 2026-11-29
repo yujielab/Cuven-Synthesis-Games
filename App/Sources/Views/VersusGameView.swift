@@ -79,15 +79,15 @@ struct VersusBoard: View {
     var body: some View {
         ZStack {
             GameLayout(scene: c.scene) {
-                VStack(spacing: 6) {
-                    HStack(spacing: 8) {
+                VStack(spacing: 5) {
+                    HStack(spacing: 6) {
                         RoundIconButton(icon: "pause.fill") { showPause = true }
-                        playerPanel(seat: opp, compact: true)
+                        miniCard(seat: me)
+                        miniCard(seat: opp)
                     }
-                    playerPanel(seat: me, compact: true)
                     turnBanner
                 }
-                .padding(.top, 4)
+                .padding(.top, 2)
             } bottom: {
                 myControls
             } side: {
@@ -128,6 +128,41 @@ struct VersusBoard: View {
     }
 
     // MARK: Panels
+
+    /// Compact player card for portrait phones (two fit side by side).
+    private func miniCard(seat: Int) -> some View {
+        let isTurn = c.currentSeat == seat && !c.finished
+        let colorIdx = seat == me ? 0 : 1
+        let meter = Double(c.heroMeter[seat]) / Double(Match.heroMax)
+        return VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 5) {
+                CharacterBadge(info: Catalog.shared.crown(of: c.sets[seat]), size: 28, seat: colorIdx)
+                Text(seat == me ? "我" : c.names[seat])
+                    .font(.system(size: 13, weight: .heavy, design: .rounded))
+                    .lineLimit(1).minimumScaleFactor(0.7)
+                if c.lead == seat { Image(systemName: "crown.fill").font(.system(size: 10)).foregroundStyle(Color(hex: 0xF5B700)) }
+                Spacer(minLength: 0)
+                Text("\(c.scores[seat])")
+                    .font(.system(size: 24, weight: .black, design: .rounded))
+                    .foregroundStyle(Theme.seatSwiftUI(colorIdx))
+                    .contentTransition(.numericText())
+                    .animation(.snappy, value: c.scores[seat])
+            }
+            MeterBar(value: meter, color: Color(hex: 0xF5B700), height: 5, glowing: meter >= 1)
+            HStack(spacing: 3) {
+                Text("剩\(c.turnsLeft[seat]) · 抢\(c.captures[seat])")
+                    .font(.system(size: 10, weight: .semibold, design: .rounded)).opacity(0.65)
+                Spacer(minLength: 0)
+                PieceView(tier: c.pieces[seat][0], set: c.sets[seat], size: 22, seat: colorIdx)
+                PieceView(tier: c.pieces[seat][1], set: c.sets[seat], size: 16, seat: colorIdx).opacity(0.75)
+            }
+        }
+        .foregroundStyle(Theme.ink)
+        .padding(.horizontal, 8).padding(.vertical, 6)
+        .background(RoundedRectangle(cornerRadius: 16).fill(.white.opacity(isTurn ? 0.9 : 0.5)))
+        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(isTurn ? Theme.seatSwiftUI(colorIdx) : .clear, lineWidth: 2.5))
+        .animation(.easeInOut(duration: 0.2), value: isTurn)
+    }
 
     private func playerPanel(seat: Int, compact: Bool) -> some View {
         let isTurn = c.currentSeat == seat && !c.finished
@@ -180,8 +215,8 @@ struct VersusBoard: View {
             text = c.opponentThinking || c.aiLevel != nil ? "对手思考中…" : "对手的回合 · \(Int(ceil(c.timeLeft))) 秒"
         }
         return HStack(spacing: 8) {
-            Circle().fill(Theme.seatSwiftUI(mine ? 0 : 1)).frame(width: 10, height: 10)
-            Text(text).font(.system(size: 14, weight: .heavy, design: .rounded))
+            Circle().fill(Theme.seatSwiftUI(mine ? 0 : 1)).frame(width: 9, height: 9)
+            Text(text).font(.system(size: 13, weight: .heavy, design: .rounded))
             if mine && c.phase == .aiming && !c.finished {
                 ProgressView(value: c.timeLeft, total: Double(c.setup.turnSeconds))
                     .tint(c.timeLeft <= 3 ? .red : Theme.seatSwiftUI(0))
@@ -189,7 +224,7 @@ struct VersusBoard: View {
             }
         }
         .foregroundStyle(Theme.ink)
-        .padding(.horizontal, 14).padding(.vertical, 6)
+        .padding(.horizontal, 12).padding(.vertical, 4)
         .glassEffect(.regular, in: .capsule)
     }
 

@@ -31,6 +31,8 @@ final class SoloController: JarSceneDriver {
     @ObservationIgnored private weak var app: AppModel?
     @ObservationIgnored private var recorded = false
     @ObservationIgnored private var autoClock: Double = 1
+    /// A release that happened during the drop cooldown; dropped as soon as allowed.
+    @ObservationIgnored private var queuedRelease: Double?
 
     init(set: String, daily: Bool = false, app: AppModel) {
         self.set = set
@@ -88,7 +90,9 @@ final class SoloController: JarSceneDriver {
     private func refreshHeld() {
         current = game.current
         next = game.next
-        scene.setHeld(tier: game.canDrop ? game.current : nil, owner: 0, x: aimX)
+        // Keep showing the next piece during the short cooldown so aiming never stops.
+        scene.setHeld(tier: game.isOver ? nil : game.current, owner: 0, x: aimX)
+        scene.setHeldReady(game.canDrop)
         scene.updateAim(x: aimX, bodies: game.world.bodies)
     }
 
@@ -100,9 +104,13 @@ final class SoloController: JarSceneDriver {
         let events = game.advance(dt)
         for e in events { handle(e) }
         scene.sync(game.world.bodies)
+        if game.canDrop, let x = queuedRelease {
+            queuedRelease = nil
+            jarRelease(x: x)
+        }
         if game.canDrop != wasReady || game.current != current || game.next != next {
             refreshHeld()
-        } else if game.canDrop {
+        } else {
             scene.updateAim(x: aimX, bodies: game.world.bodies)
         }
         if score != game.score { score = game.score }
@@ -140,7 +148,8 @@ final class SoloController: JarSceneDriver {
 
     func jarRelease(x: Double) {
         aimX = x
-        guard game.canDrop else { return }
+        guard !isOver else { return }
+        guard game.canDrop else { queuedRelease = x; return }
         if game.drop(at: x) != nil {
             SoundEngine.shared.drop()
             Haptics.shared.select()

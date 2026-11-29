@@ -16,6 +16,8 @@ final class BodyNode: SKNode {
     private(set) var owner: Int
     let disc = SKSpriteNode()
     let sprite = SKSpriteNode()
+    /// Tier outline above the sprite: shows the real collision circle.
+    let ring = SKSpriteNode()
     let glow = SKSpriteNode(texture: TextureFactory.shared.glow())
     let shield = SKSpriteNode(texture: TextureFactory.shared.shield())
     var lean: CGFloat = 0
@@ -65,9 +67,12 @@ final class BodyNode: SKNode {
         disc.zPosition = -1
         shield.alpha = 0
         shield.zPosition = 2
+        ring.zPosition = 1
+        ring.alpha = 0.9
         addChild(glow)
         addChild(disc)
         addChild(sprite)
+        addChild(ring)
         addChild(shield)
     }
 
@@ -75,7 +80,7 @@ final class BodyNode: SKNode {
 
     /// Updates textures for tier/owner; returns true if the owner changed.
     @discardableResult
-    func configure(tier: Int, owner: Int, set: String, radius: CGFloat, versus: Bool, danger: Bool) -> Bool {
+    func configure(tier: Int, owner: Int, colorIndex: Int, set: String, radius: CGFloat, versus: Bool, danger: Bool) -> Bool {
         let ownerChanged = owner != self.owner
         let changed = tier != self.tier || ownerChanged || set != currentSet || abs(radius - self.radius) > 0.01
             || danger != inDanger || disc.texture == nil
@@ -86,9 +91,14 @@ final class BodyNode: SKNode {
         guard changed else { return false }
         currentSet = set
         let d = radius * 2.06
-        disc.texture = TextureFactory.shared.ring(tier: max(tier, 1), seat: versus ? owner : nil, danger: danger)
+        disc.texture = TextureFactory.shared.disc(seat: versus ? colorIndex : nil)
         disc.size = CGSize(width: d, height: d)
         disc.isHidden = tier == 0
+        // The outline texture has a 10/160 inset, so scale it to land exactly on the body circle.
+        let od = radius * 2 * 160 / 140
+        ring.texture = TextureFactory.shared.outline(tier: max(tier, 1), seat: versus ? colorIndex : nil, danger: danger)
+        ring.size = CGSize(width: od, height: od)
+        ring.isHidden = tier == 0
         glow.size = CGSize(width: d * 1.35, height: d * 1.35)
         shield.size = CGSize(width: d * 1.18, height: d * 1.18)
         if tier == 0 {
@@ -121,6 +131,7 @@ final class JarScene: SKScene {
     private let held = SKNode()
     private let heldSprite = SKSpriteNode()
     private let heldDisc = SKSpriteNode()
+    private let heldRing = SKSpriteNode()
     private let ghost = SKSpriteNode()
     private let guide = SKShapeNode()
     private let dangerLine = SKShapeNode()
@@ -142,6 +153,10 @@ final class JarScene: SKScene {
     private var highlightSeat: Int?
     var dangerLevel: Double = 0
     var showTierNumbers = false
+    /// The seat shown in blue ("me"); the other seat is red.
+    var localSeat = 0
+    func colorIndex(_ owner: Int) -> Int { owner == localSeat ? 0 : 1 }
+    func seatUIColor(_ owner: Int) -> UIColor { Theme.seatColor(colorIndex(owner)) }
 
     init(config: JarConfig, ownerSets: [String], versus: Bool) {
         self.config = config
@@ -204,8 +219,12 @@ final class JarScene: SKScene {
         addChild(ghost)
 
         heldDisc.zPosition = 0
+        heldSprite.zPosition = 1
+        heldRing.zPosition = 2
+        heldRing.alpha = 0.9
         held.addChild(heldDisc)
         held.addChild(heldSprite)
+        held.addChild(heldRing)
         held.zPosition = 30
         addChild(held)
         held.isHidden = true
@@ -244,8 +263,8 @@ final class JarScene: SKScene {
             }
             let set = b.tier == 0 ? "" : ownerSets[min(b.owner, ownerSets.count - 1)]
             let danger = b.top > config.dangerLineY && b.age > 1.2
-            let flipped = node.configure(tier: b.tier, owner: b.owner, set: set, radius: CGFloat(b.radius),
-                                         versus: versus, danger: danger)
+            let flipped = node.configure(tier: b.tier, owner: b.owner, colorIndex: colorIndex(b.owner), set: set,
+                                         radius: CGFloat(b.radius), versus: versus, danger: danger)
             if flipped { flip(node) }
             node.setTierNumber(visible: showTierNumbers)
             let target = scenePoint(b.pos)
@@ -312,7 +331,7 @@ final class JarScene: SKScene {
             var glowAlpha: CGFloat = 0
             if let t = highlightTier, node.tier == t {
                 if versus, let seat = highlightSeat {
-                    node.glow.color = node.owner == seat ? .white : Theme.seatColor(seat)
+                    node.glow.color = node.owner == seat ? .white : seatUIColor(seat)
                     node.glow.colorBlendFactor = node.owner == seat ? 0 : 1
                     glowAlpha = (node.owner == seat ? 0.45 : 0.95) * pulse
                 } else {
@@ -338,7 +357,7 @@ final class JarScene: SKScene {
         s.removeAction(forKey: "flip")
         s.run(.sequence([.scaleX(to: 0.05, duration: 0.08), .scaleX(to: 1.2, duration: 0.09), .scaleX(to: 1, duration: 0.06)]),
               withKey: "flip")
-        sparkles(at: node.position, color: Theme.seatColor(node.owner), count: 8, spread: node.radius * 1.4)
+        sparkles(at: node.position, color: seatUIColor(node.owner), count: 8, spread: node.radius * 1.4)
     }
 
     // MARK: Held piece & aiming
@@ -356,9 +375,12 @@ final class JarScene: SKScene {
         held.isHidden = false
         let r = CGFloat(config.radius(tier))
         let d = r * 2.06
-        heldDisc.texture = TextureFactory.shared.ring(tier: max(tier, 1), seat: versus ? owner : nil)
+        heldDisc.texture = TextureFactory.shared.disc(seat: versus ? colorIndex(owner) : nil)
         heldDisc.size = CGSize(width: d, height: d)
         heldDisc.isHidden = tier == 0
+        heldRing.texture = TextureFactory.shared.outline(tier: max(tier, 1), seat: versus ? colorIndex(owner) : nil)
+        heldRing.size = CGSize(width: r * 2 * 160 / 140, height: r * 2 * 160 / 140)
+        heldRing.isHidden = tier == 0
         if tier == 0 {
             heldSprite.texture = TextureFactory.shared.bubble()
             heldSprite.size = CGSize(width: d, height: d)
@@ -369,10 +391,16 @@ final class JarScene: SKScene {
             heldSprite.size = CGSize(width: side, height: side)
             heldSprite.anchorPoint = CGPoint(x: info.circle.cx, y: 1 - info.circle.cy)
         }
-        ghost.texture = heldDisc.texture
+        ghost.texture = TextureFactory.shared.ring(tier: max(tier, 1), seat: versus ? colorIndex(owner) : nil)
         ghost.size = heldDisc.size
         highlightTier = tier == 0 ? nil : tier
         highlightSeat = versus ? owner : nil
+    }
+
+    /// Dims the held piece while a drop is not allowed yet.
+    func setHeldReady(_ ready: Bool) {
+        held.alpha = ready ? 1 : 0.55
+        guide.alpha = ready ? 1 : 0.4
     }
 
     func clearHighlight() {
@@ -452,26 +480,26 @@ final class JarScene: SKScene {
             sparkles(at: p, color: Theme.tierColor(m.tier), count: 6 + min(m.chain, 6) * 2,
                      spread: CGFloat(config.radius(m.tier)) * 1.5)
             if m.chain >= 2 { chainLabel(m.chain, at: p) }
-            if m.captured { floatText("抢到了!", at: CGPoint(x: p.x, y: p.y + 24), color: Theme.seatColor(m.owner), size: 20) }
+            if m.captured { floatText("抢到了!", at: CGPoint(x: p.x, y: p.y + 24), color: seatUIColor(m.owner), size: 20) }
             if m.chain >= 3 { shake(amount: min(CGFloat(m.chain), 6)) }
         case .graduated(let pos, let owner, _, _, _, _):
             let p = scenePoint(pos)
             sparkles(at: p, color: .systemYellow, count: 40, spread: 160)
-            floatText("毕业啦!", at: p, color: versus ? Theme.seatColor(owner) : UIColor(hex: 0xF5B700), size: 34)
+            floatText("毕业啦!", at: p, color: versus ? seatUIColor(owner) : UIColor(hex: 0xF5B700), size: 34)
             shake(amount: 8)
         case .bubblePopped(_, let target, let newTier, let prev, let owner, _):
             if let n = nodes[target] {
                 sparkles(at: n.position, color: .white, count: 16, spread: n.radius * 2)
                 n.run(.sequence([.scale(to: 1.2, duration: 0.08), .scale(to: 1, duration: 0.1)]))
                 if versus && prev != owner {
-                    floatText("彩虹抢夺!", at: CGPoint(x: n.position.x, y: n.position.y + 30), color: Theme.seatColor(owner), size: 18)
+                    floatText("彩虹抢夺!", at: CGPoint(x: n.position.x, y: n.position.y + 30), color: seatUIColor(owner), size: 18)
                 } else {
                     floatText("升级!", at: CGPoint(x: n.position.x, y: n.position.y + 30), color: Theme.tierColor(newTier), size: 18)
                 }
             }
         case .skill(let s):
             let p = s.sourceId >= 0 ? scenePoint(s.pos) : CGPoint(x: size.width / 2, y: size.height * 0.6)
-            ringBurst(at: p, color: versus ? Theme.seatColor(s.owner) : UIColor(hex: 0xFFC83D))
+            ringBurst(at: p, color: versus ? seatUIColor(s.owner) : UIColor(hex: 0xFFC83D))
             for b in s.removed {
                 let rp = scenePoint(b.pos)
                 sparkles(at: rp, color: .white, count: 10, spread: CGFloat(b.radius) * 1.6)
