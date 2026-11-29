@@ -120,6 +120,8 @@ run_device() {
   shoot "$udid" "$tag" tutorial 5
   shoot "$udid" "$tag" picker 5
   shoot "$udid" "$tag" album 5
+  shoot "$udid" "$tag" lobby 5
+  shoot "$udid" "$tag" settings 5
   shoot "$udid" "$tag" solo 28 -uiAutoplay YES -uiSet B
   shoot "$udid" "$tag" versus 50 -uiAutoplay YES -uiSet C
   shoot "$udid" "$tag" result 75 -uiAutoplay YES -uiTurns 5
