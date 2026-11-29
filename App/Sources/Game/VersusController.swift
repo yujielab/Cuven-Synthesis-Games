@@ -254,6 +254,7 @@ final class VersusController: JarSceneDriver {
     }
 
     private func afterDrop() {
+        if let seat = dropSeat, seat != localSeat { scene.markDrop(x: scene.heldX, owner: seat) }
         SoundEngine.shared.drop()
         scene.setHeld(tier: nil, owner: 0, x: aimX)
         scene.aimEnabled = false

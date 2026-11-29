@@ -510,6 +510,27 @@ final class JarScene: SKScene {
         }
     }
 
+    /// Brief arrow over the jar showing where someone just dropped.
+    func markDrop(x: Double, owner: Int) {
+        let arrow = SKShapeNode()
+        let p = CGMutablePath()
+        p.move(to: CGPoint(x: -11, y: 8))
+        p.addLine(to: CGPoint(x: 11, y: 8))
+        p.addLine(to: CGPoint(x: 0, y: -8))
+        p.closeSubpath()
+        arrow.path = p
+        arrow.fillColor = versus ? seatUIColor(owner) : UIColor(hex: 0x8A6A58)
+        arrow.strokeColor = .white
+        arrow.lineWidth = 2
+        arrow.position = CGPoint(x: margin + CGFloat(config.clampDropX(x, tier: 1)), y: size.height - 14)
+        arrow.zPosition = 50
+        addChild(arrow)
+        arrow.run(.sequence([
+            .repeat(.sequence([.moveBy(x: 0, y: -6, duration: 0.15), .moveBy(x: 0, y: 6, duration: 0.15)]), count: 3),
+            .fadeOut(withDuration: 0.3), .removeFromParent(),
+        ]))
+    }
+
     func playOverflow(_ removed: [Body]) {
         for b in removed {
             let p = scenePoint(b.pos)

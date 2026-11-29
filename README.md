@@ -2,9 +2,11 @@
 
 原生 iOS 物理合成游戏（SwiftUI + SpriteKit，iOS 26+，用 Xcode 27.2 / iOS 27.2 SDK 构建），支持普通 iPhone 与 iPhone Duo（内屏横屏、折叠/展开不中断）。
 
-- **单人经典**：同色合成，连锁越长分越高，一直玩到罐子满。
-- **人机对战 / 联机对战「合成占领」**：两人轮流往同一个罐子投放，你回合里的合成都归你，投满 30 次后分数高的赢。
-- 九个角色技能、彩虹泡泡、主角救场能量条、除草检定段位、图鉴与战利品。
+- **单人经典**：同色合成，连锁越长分越高，一直玩到罐子满；中途退出会自动存档。
+- **每日挑战**：每天全员同一副牌，记录当日最高分和连续挑战天数。
+- **人机对战 / 联机对战「合成占领」**：两人轮流往同一个罐子投放（当前和下一只二选一），你回合里的合成都归你，投满 30 次后分数高的赢。
+- 九个角色技能、彩虹泡泡、主角救场能量条、除草检定段位、图鉴与战利品、联机表情。
+- 色弱友好的等级数字、温柔模式、新手引导。
 
 完整规则见 [docs/GAME_DESIGN.md](docs/GAME_DESIGN.md)。
 
@@ -25,7 +27,8 @@
 | `App/` | iOS App（XcodeGen 生成工程），角色图在 `App/Resources/Characters` |
 | `server/` | Cloudflare Worker + Durable Object 联机房间服务器 |
 | `tools/` | 角色身体圆估算、角色表生成、图标生成脚本 |
-| `.github/workflows/ci.yml` | 测试 + 在 Xcode 27.2 上打包未签名 IPA 并发布到 Releases |
+| `.github/workflows/ci.yml` | 测试 + 在 Xcode 27.2 上打包未签名 IPA 并发布到 Releases + iPhone / iPhone Duo 模拟器截图 |
+| `tools/ci_screenshots.sh` | CI 截图脚本（启动参数 `-uiScreen solo -uiAutoplay YES` 等） |
 
 ## 开发
 
