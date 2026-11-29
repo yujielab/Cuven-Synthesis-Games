@@ -29,6 +29,7 @@ final class SoloController: JarSceneDriver {
     @ObservationIgnored private var toastClock: Double = 0
     @ObservationIgnored private weak var app: AppModel?
     @ObservationIgnored private var recorded = false
+    @ObservationIgnored private var autoClock: Double = 1
 
     init(set: String, app: AppModel) {
         self.set = set
@@ -96,6 +97,13 @@ final class SoloController: JarSceneDriver {
         if toast != nil {
             toastClock -= dt
             if toastClock <= 0 { toast = nil }
+        }
+        if DebugLaunch.autoplay && game.canDrop {
+            autoClock -= dt
+            if autoClock <= 0 {
+                autoClock = 0.55
+                jarRelease(x: Double.random(in: 20...340))
+            }
         }
     }
 

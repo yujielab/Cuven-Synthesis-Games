@@ -108,3 +108,40 @@ jobs:
             未签名 IPA（Xcode 27.2 / iOS 27.2 SDK）。
             安装：下载 MergeParty.ipa → 用 Sideloadly 登录你的 Apple ID 签名并安装到 iPhone（免费 Apple ID 每 7 天需重签一次）。
             分支：${{ github.ref_name }} · 提交：${{ github.sha }}
+
+  screenshots:
+    name: Simulator screenshots (iPhone + iPhone Duo)
+    runs-on: xcode-27
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select Xcode 27.2
+        shell: bash
+        run: |
+          X=$(ls -d /Applications/Xcode_27.2*.app 2>/dev/null | head -1)
+          if [ -z "$X" ]; then X=$(ls -d /Applications/Xcode_27*.app | sort -V | tail -1); fi
+          sudo xcode-select -s "$X/Contents/Developer"
+          xcodebuild -version
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate Xcode project
+        run: cd App && xcodegen generate
+      - name: Build for simulator
+        shell: bash
+        run: |
+          xcodebuild build -project App/MergeParty.xcodeproj -scheme MergeParty -configuration Debug \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO > "$RUNNER_TEMP/sim.log" 2>&1 || {
+              grep -E "error:" "$RUNNER_TEMP/sim.log" | sort -u | head -100; tail -40 "$RUNNER_TEMP/sim.log"; exit 1; }
+      - name: Capture screenshots
+        shell: bash
+        run: tools/ci_screenshots.sh "$RUNNER_TEMP/dd/Build/Products/Debug-iphonesimulator/MergeParty.app"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots
+          path: ${{ runner.temp }}/shots
+          retention-days: 7

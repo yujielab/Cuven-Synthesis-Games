@@ -8,5 +8,6 @@
     "bindings": [{ "name": "ROOMS", "class_name": "Room" }]
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }],
+  "kv_namespaces": [{ "binding": "SHOTS", "id": "65ef66157d4b47b494f5b8af986ff53e" }],
   "observability": { "enabled": true }
 }

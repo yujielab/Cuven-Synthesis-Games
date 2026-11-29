@@ -13,6 +13,7 @@ struct MergePartyApp: App {
                 .onAppear {
                     SoundEngine.shared.start()
                     Haptics.shared.prepare()
+                    DebugLaunch.apply(app)
                 }
                 .onChange(of: scenePhase) { _, phase in
                     if phase == .active {

@@ -9,6 +9,59 @@ import { DurableObject } from "cloudflare:workers";
 
 export interface Env {
   ROOMS: DurableObjectNamespace<Room>;
+  /** CI screenshots (private; read back through the Cloudflare API). */
+  SHOTS: KVNamespace;
+}
+
+// MARK: CI screenshot upload, authenticated with GitHub Actions OIDC tokens.
+
+const OIDC_ISSUER = "https://token.actions.githubusercontent.com";
+const OIDC_AUDIENCE = "merge-party-shots";
+const ALLOWED_REPO = "yujielab/Cuven-Synthesis-Games";
+let jwksCache: { keys: (JsonWebKey & { kid?: string })[]; at: number } | null = null;
+
+function b64urlToBytes(s: string): Uint8Array {
+  const b64 = s.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(s.length / 4) * 4, "=");
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+async function verifyGitHubOIDC(token: string): Promise<boolean> {
+  const parts = token.split(".");
+  if (parts.length !== 3) return false;
+  const header = JSON.parse(new TextDecoder().decode(b64urlToBytes(parts[0])));
+  const claims = JSON.parse(new TextDecoder().decode(b64urlToBytes(parts[1])));
+  if (header.alg !== "RS256") return false;
+  if (!jwksCache || Date.now() - jwksCache.at > 3600_000) {
+    const res = await fetch(`${OIDC_ISSUER}/.well-known/jwks`);
+    jwksCache = { keys: ((await res.json()) as { keys: (JsonWebKey & { kid?: string })[] }).keys, at: Date.now() };
+  }
+  const jwk = jwksCache.keys.find((k) => k.kid === header.kid);
+  if (!jwk) return false;
+  const key = await crypto.subtle.importKey("jwk", jwk, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["verify"]);
+  const ok = await crypto.subtle.verify(
+    "RSASSA-PKCS1-v1_5",
+    key,
+    b64urlToBytes(parts[2]),
+    new TextEncoder().encode(`${parts[0]}.${parts[1]}`),
+  );
+  const now = Date.now() / 1000;
+  const aud = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
+  return ok && claims.iss === OIDC_ISSUER && aud.includes(OIDC_AUDIENCE) && claims.repository === ALLOWED_REPO &&
+    typeof claims.exp === "number" && claims.exp > now;
+}
+
+async function handleShotUpload(request: Request, env: Env, name: string): Promise<Response> {
+  if (!/^[a-z0-9_.-]{1,64}$/i.test(name)) return json({ error: "bad_name" }, 400);
+  const auth = request.headers.get("Authorization") ?? "";
+  const token = auth.startsWith("Bearer ") ? auth.slice(7) : "";
+  if (!token || !(await verifyGitHubOIDC(token))) return json({ error: "unauthorized" }, 401);
+  const body = await request.arrayBuffer();
+  if (body.byteLength > 6 * 1024 * 1024) return json({ error: "too_large" }, 413);
+  await env.SHOTS.put(`shots/${name}`, body, { expirationTtl: 14 * 24 * 3600 });
+  return json({ ok: true, bytes: body.byteLength });
 }
 
 const PROTOCOL_VERSION = 1;
@@ -34,6 +87,11 @@ export default {
 
     if (url.pathname === "/" || url.pathname === "/api/health") {
       return json({ ok: true, service: "merge-party", version: PROTOCOL_VERSION });
+    }
+
+    // PUT /ci/shots/:name  (GitHub Actions only)
+    if (parts.length === 3 && parts[0] === "ci" && parts[1] === "shots" && request.method === "PUT") {
+      return handleShotUpload(request, env, parts[2]);
     }
 
     // POST /api/rooms -> { code }

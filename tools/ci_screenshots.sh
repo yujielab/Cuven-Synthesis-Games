@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# Boots iPhone simulators, launches the app on several screens (some with
+# autoplay) and captures screenshots. Used by CI; uploads to the room server's
+# private screenshot store when running inside GitHub Actions.
+# Usage: tools/ci_screenshots.sh path/to/MergeParty.app
+set -euo pipefail
+
+APP="$1"
+BUNDLE="com.cuven.mergeparty"
+OUT="${RUNNER_TEMP:-/tmp}/shots"
+UPLOAD="https://merge-party.cuven-team.workers.dev/ci/shots"
+mkdir -p "$OUT"
+
+xcrun simctl list devicetypes > "$OUT/devicetypes.txt"
+xcrun simctl list runtimes > "$OUT/runtimes.txt"
+cat "$OUT/runtimes.txt"
+
+RUNTIME=$(xcrun simctl list runtimes -j | python3 -c '
+import json, sys
+rs = [r for r in json.load(sys.stdin)["runtimes"] if r.get("platform") == "iOS" and r.get("isAvailable")]
+rs.sort(key=lambda r: [int(x) for x in r["version"].split(".")])
+print(rs[-1]["identifier"])')
+echo "Runtime: $RUNTIME"
+
+pick_type() {
+  xcrun simctl list devicetypes -j | python3 -c '
+import json, re, sys
+pat = re.compile(sys.argv[1])
+types = [t for t in json.load(sys.stdin)["devicetypes"] if pat.search(t["name"])]
+types.sort(key=lambda t: t["name"])
+print(types[-1]["identifier"] if types else "")' "$1"
+}
+
+upload() {
+  local file="$1" name="$2"
+  if [ -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]; then
+    local token
+    token=$(curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+      "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=merge-party-shots" | python3 -c 'import json,sys; print(json.load(sys.stdin)["value"])')
+    curl -sS -X PUT -H "Authorization: Bearer $token" --data-binary @"$file" "$UPLOAD/$name" || true
+    echo
+  fi
+}
+
+shoot() {
+  local udid="$1" tag="$2" screen="$3" wait="$4"; shift 4
+  xcrun simctl terminate "$udid" "$BUNDLE" >/dev/null 2>&1 || true
+  xcrun simctl launch "$udid" "$BUNDLE" -uiScreen "$screen" "$@" >/dev/null
+  sleep "$wait"
+  local f="$OUT/$tag-$screen.png"
+  xcrun simctl io "$udid" screenshot "$f" >/dev/null
+  echo "captured $f"
+  upload "$f" "$tag-$screen.png"
+}
+
+run_device() {
+  local tag="$1" type="$2"
+  [ -z "$type" ] && { echo "no device type for $tag"; return; }
+  local udid
+  udid=$(xcrun simctl create "shots-$tag" "$type" "$RUNTIME")
+  xcrun simctl boot "$udid"
+  xcrun simctl bootstatus "$udid" -b >/dev/null
+  xcrun simctl status_bar "$udid" override --time "9:41" --batteryLevel 100 --cellularBars 4 >/dev/null 2>&1 || true
+  xcrun simctl install "$udid" "$APP"
+  shoot "$udid" "$tag" home 6 -uiUnlockAll YES
+  shoot "$udid" "$tag" tutorial 5
+  shoot "$udid" "$tag" picker 5
+  shoot "$udid" "$tag" album 5
+  shoot "$udid" "$tag" solo 28 -uiAutoplay YES -uiSet B
+  shoot "$udid" "$tag" versus 50 -uiAutoplay YES -uiSet C
+  shoot "$udid" "$tag" result 75 -uiAutoplay YES -uiTurns 5
+  xcrun simctl shutdown "$udid" || true
+}
+
+PHONE=$(pick_type '^iPhone 1[6-9]( Pro)?$')
+DUO=$(pick_type 'iPhone Duo')
+echo "Phone: $PHONE  Duo: $DUO"
+upload "$OUT/devicetypes.txt" "devicetypes.txt"
+run_device phone "$PHONE"
+run_device duo "$DUO"
+ls -la "$OUT"
