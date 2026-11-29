@@ -59,9 +59,23 @@ shoot() {
   xcrun simctl launch "$udid" "$BUNDLE" -uiScreen "$screen" "$@" >/dev/null
   sleep "$wait"
   local f="$OUT/$tag-$screen.png"
-  xcrun simctl io "$udid" screenshot "$f" >/dev/null
-  echo "captured $f"
-  upload "$f" "$tag-$screen.png"
+  local err
+  if err=$(xcrun simctl io "$udid" screenshot "$f" 2>&1 >/dev/null); then
+    echo "captured $f"
+    upload "$f" "$tag-$screen.png"
+  else
+    # Devices with several displays (iPhone Duo: outer + inner) need --display.
+    local ids
+    ids=$(echo "$err" | grep -oE -- '--display=[0-9]+' | cut -d= -f2 | sort -u)
+    if [ -z "$ids" ]; then echo "$err"; return; fi
+    for id in $ids; do
+      local g="$OUT/$tag-$screen-d$id.png"
+      xcrun simctl io "$udid" screenshot --display="$id" "$g" >/dev/null 2>&1 && {
+        echo "captured $g"
+        upload "$g" "$tag-$screen-d$id.png"
+      }
+    done
+  fi
 }
 
 run_device() {
