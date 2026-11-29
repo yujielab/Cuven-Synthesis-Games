@@ -1,0 +1,110 @@
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  core-tests:
+    name: MergeCore tests (Linux)
+    runs-on: ubuntu-latest
+    container: swift:6.2-noble
+    steps:
+      - uses: actions/checkout@v4
+      - name: swift test
+        run: swift test -c release --package-path MergeCore
+
+  server-check:
+    name: Room server typecheck
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --no-audit --no-fund
+      - run: npx tsc --noEmit
+
+  ios:
+    name: iOS app (Xcode 27.2, unsigned IPA)
+    runs-on: xcode-27
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select Xcode 27.2
+        shell: bash
+        run: |
+          ls -d /Applications/Xcode*.app || true
+          X=$(ls -d /Applications/Xcode_27.2*.app 2>/dev/null | head -1)
+          if [ -z "$X" ]; then X=$(ls -d /Applications/Xcode_27*.app 2>/dev/null | sort -V | tail -1); fi
+          if [ -z "$X" ]; then X=$(ls -d /Applications/Xcode*.app | sort -V | tail -1); fi
+          echo "Using $X"
+          sudo xcode-select -s "$X/Contents/Developer"
+          xcodebuild -version
+          xcodebuild -showsdks | grep -i iphone || true
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: cd App && xcodegen generate
+
+      - name: Archive (unsigned)
+        shell: bash
+        run: |
+          cd App
+          xcodebuild archive \
+            -project MergeParty.xcodeproj -scheme MergeParty -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/MergeParty.xcarchive" \
+            CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO \
+            > "$RUNNER_TEMP/build.log" 2>&1 || {
+              echo "::group::Compiler errors"
+              grep -E "error:" "$RUNNER_TEMP/build.log" | sort -u | head -150
+              echo "::endgroup::"
+              tail -60 "$RUNNER_TEMP/build.log"
+              exit 1
+            }
+          grep -E "warning:" "$RUNNER_TEMP/build.log" | grep -v "MergeCore" | sort -u | head -60 || true
+          test -d "$RUNNER_TEMP/MergeParty.xcarchive/Products/Applications/MergeParty.app"
+
+      - name: Package IPA
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/ipa/Payload"
+          cp -R "$RUNNER_TEMP/MergeParty.xcarchive/Products/Applications/MergeParty.app" "$RUNNER_TEMP/ipa/Payload/"
+          cd "$RUNNER_TEMP/ipa"
+          zip -qry MergeParty.ipa Payload
+          ls -lh MergeParty.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MergeParty-ipa
+          path: ${{ runner.temp }}/ipa/MergeParty.ipa
+          retention-days: 30
+
+      - name: Publish pre-release with IPA
+        if: github.event_name == 'push'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: 吉伊卡哇大合成 测试版 build ${{ github.run_number }}
+          target_commitish: ${{ github.sha }}
+          prerelease: true
+          files: ${{ runner.temp }}/ipa/MergeParty.ipa
+          body: |
+            未签名 IPA（Xcode 27.2 / iOS 27.2 SDK）。
+            安装：下载 MergeParty.ipa → 用 Sideloadly 登录你的 Apple ID 签名并安装到 iPhone（免费 Apple ID 每 7 天需重签一次）。
+            分支：${{ github.ref_name }} · 提交：${{ github.sha }}

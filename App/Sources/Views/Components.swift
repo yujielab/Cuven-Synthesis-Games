@@ -1,0 +1,246 @@
+import MergeCore
+import SpriteKit
+import SwiftUI
+
+/// A character drawn on its tier-coloured body disc (the same look as in the jar).
+struct CharacterBadge: View {
+    let info: CharacterInfo?
+    var size: CGFloat = 44
+    var seat: Int? = nil
+    var locked = false
+    var showDisc = true
+
+    var body: some View {
+        ZStack {
+            if showDisc, let info {
+                Circle()
+                    .fill(seat.map { Theme.seatSwiftUI($0).opacity(0.28) } ?? Color.white.opacity(0.55))
+                    .overlay(Circle().strokeBorder(ringStyle(info.tier), lineWidth: max(2, size * 0.06)))
+                    .frame(width: size, height: size)
+            }
+            if let info {
+                let side = size / CGFloat(info.circle.r * 2)
+                Image(uiImage: locked ? Catalog.shared.silhouette(info) : Catalog.shared.image(info))
+                    .resizable()
+                    .interpolation(.none)
+                    .frame(width: side, height: side)
+                    .offset(x: (0.5 - info.circle.cx) * side, y: (0.5 - info.circle.cy) * side)
+            }
+        }
+        .frame(width: size, height: size)
+    }
+
+    private func ringStyle(_ tier: Int) -> AnyShapeStyle {
+        if tier >= 12 {
+            return AnyShapeStyle(AngularGradient(colors: [.red, .orange, .yellow, .green, .cyan, .blue, .purple, .red],
+                                                 center: .center))
+        }
+        return AnyShapeStyle(Theme.tierSwiftUI(tier))
+    }
+}
+
+/// A drop piece: a character, or the rainbow bubble (tier 0).
+struct PieceView: View {
+    let tier: Int
+    let set: String
+    var size: CGFloat = 44
+    var seat: Int? = nil
+
+    var body: some View {
+        if tier == 0 {
+            BubbleView(size: size)
+        } else {
+            CharacterBadge(info: Catalog.shared.character(set: set, tier: tier), size: size, seat: seat)
+        }
+    }
+}
+
+struct BubbleView: View {
+    var size: CGFloat
+    var body: some View {
+        ZStack {
+            Circle().fill(RadialGradient(colors: [.white.opacity(0.2), Color(hex: 0xC8F0FF, opacity: 0.5),
+                                                  Color(hex: 0xFFD6F5, opacity: 0.7)],
+                                         center: .center, startRadius: 0, endRadius: size / 2))
+            Circle().strokeBorder(AngularGradient(colors: [.red, .orange, .yellow, .green, .cyan, .blue, .purple, .red],
+                                                  center: .center), lineWidth: size * 0.07)
+            Ellipse().fill(.white.opacity(0.85)).frame(width: size * 0.22, height: size * 0.14)
+                .offset(x: -size * 0.16, y: -size * 0.2)
+        }
+        .frame(width: size, height: size)
+    }
+}
+
+/// Horizontal meter (hero energy, rank progress...).
+struct MeterBar: View {
+    var value: Double
+    var color: Color
+    var height: CGFloat = 8
+    var glowing = false
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color.black.opacity(0.08))
+                Capsule()
+                    .fill(LinearGradient(colors: [color.opacity(0.75), color], startPoint: .leading, endPoint: .trailing))
+                    .frame(width: max(height, geo.size.width * min(max(value, 0), 1)))
+                    .shadow(color: glowing ? color.opacity(0.8) : .clear, radius: glowing ? 6 : 0)
+            }
+        }
+        .frame(height: height)
+        .animation(.spring(duration: 0.35), value: value)
+    }
+}
+
+/// Cream background with softly drifting tier-coloured dots.
+struct PlayfulBackground: View {
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1 / 30)) { timeline in
+            Canvas { ctx, size in
+                let t = timeline.date.timeIntervalSinceReferenceDate
+                ctx.fill(Path(CGRect(origin: .zero, size: size)),
+                         with: .linearGradient(Gradient(colors: [Theme.cream, Theme.creamDeep]),
+                                               startPoint: .zero, endPoint: CGPoint(x: 0, y: size.height)))
+                for k in 0..<14 {
+                    let seed = Double(k) * 1.37
+                    let x = (sin(seed * 3.1) * 0.5 + 0.5) * size.width
+                    let speed = 6 + Double(k % 5) * 3
+                    let y = size.height - ((t * speed + seed * 200).truncatingRemainder(dividingBy: size.height + 80)) + 40
+                    let r = 10 + Double(k % 4) * 7
+                    let c = Theme.tierSwiftUI(k % 11 + 1).opacity(0.16)
+                    ctx.fill(Path(ellipseIn: CGRect(x: x - r, y: y - r, width: r * 2, height: r * 2)), with: .color(c))
+                }
+            }
+        }
+        .ignoresSafeArea()
+    }
+}
+
+/// Big rounded action button used across menus.
+struct BigButton: View {
+    let title: String
+    var subtitle: String? = nil
+    var icon: String
+    var tint: Color
+    var action: () -> Void
+
+    var body: some View {
+        Button {
+            SoundEngine.shared.tap()
+            Haptics.shared.select()
+            action()
+        } label: {
+            HStack(spacing: 14) {
+                Image(systemName: icon)
+                    .font(.system(size: 24, weight: .bold))
+                    .frame(width: 46, height: 46)
+                    .background(Circle().fill(.white.opacity(0.35)))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.system(size: 21, weight: .heavy, design: .rounded))
+                    if let subtitle {
+                        Text(subtitle).font(.system(size: 13, weight: .medium, design: .rounded)).opacity(0.85)
+                    }
+                }
+                Spacer()
+                Image(systemName: "chevron.right").font(.system(size: 16, weight: .bold)).opacity(0.7)
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity)
+            .background(RoundedRectangle(cornerRadius: 22).fill(tint.gradient))
+            .shadow(color: tint.opacity(0.35), radius: 8, y: 4)
+        }
+        .buttonStyle(PressableStyle())
+    }
+}
+
+struct PressableStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.96 : 1)
+            .animation(.spring(duration: 0.2), value: configuration.isPressed)
+    }
+}
+
+/// Small round icon button (pause, close, help).
+struct RoundIconButton: View {
+    let icon: String
+    var action: () -> Void
+    var body: some View {
+        Button {
+            SoundEngine.shared.tap()
+            action()
+        } label: {
+            Image(systemName: icon)
+                .font(.system(size: 17, weight: .bold))
+                .foregroundStyle(Theme.ink)
+                .frame(width: 40, height: 40)
+                .glassEffect(.regular.interactive(), in: .circle)
+        }
+        .buttonStyle(PressableStyle())
+    }
+}
+
+/// Banner for skill / event messages.
+struct ToastView: View {
+    let toast: Toast
+    var body: some View {
+        VStack(spacing: 2) {
+            Text(toast.title).font(.system(size: 18, weight: .heavy, design: .rounded))
+            Text(toast.detail).font(.system(size: 13, weight: .semibold, design: .rounded)).opacity(0.9)
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 18)
+        .padding(.vertical, 9)
+        .background(Capsule().fill(Color(hex: toast.tint).gradient))
+        .shadow(color: .black.opacity(0.15), radius: 6, y: 3)
+        .transition(.move(edge: .top).combined(with: .opacity))
+    }
+}
+
+/// Hosts a JarScene, keeping the jar's aspect ratio.
+struct JarView: View {
+    let scene: JarScene
+    var body: some View {
+        SpriteView(scene: scene, preferredFramesPerSecond: 120, options: [.allowsTransparency, .ignoresSiblingOrder])
+            .aspectRatio(scene.size, contentMode: .fit)
+    }
+}
+
+/// Lays out jar + HUD for portrait phones, and side-by-side on wide screens
+/// (iPhone Duo inner screen / landscape) with the jar kept off the centre crease.
+struct GameLayout<Top: View, Bottom: View, Side: View>: View {
+    let scene: JarScene
+    @ViewBuilder var top: () -> Top
+    @ViewBuilder var bottom: () -> Bottom
+    @ViewBuilder var side: () -> Side
+
+    var body: some View {
+        GeometryReader { geo in
+            let wide = geo.size.width > geo.size.height * 1.15
+            if wide {
+                let half = geo.size.width / 2
+                HStack(spacing: 0) {
+                    JarView(scene: scene)
+                        .padding(.vertical, 8)
+                        .frame(width: half - 18, height: geo.size.height)
+                    Color.clear.frame(width: 36)
+                    ScrollView(.vertical, showsIndicators: false) {
+                        VStack(spacing: 14) { side() }
+                            .padding(.vertical, 16)
+                    }
+                    .frame(width: half - 18)
+                }
+            } else {
+                VStack(spacing: 6) {
+                    top()
+                    JarView(scene: scene).frame(maxWidth: .infinity, maxHeight: .infinity)
+                    bottom()
+                }
+                .padding(.horizontal, 10)
+            }
+        }
+    }
+}
