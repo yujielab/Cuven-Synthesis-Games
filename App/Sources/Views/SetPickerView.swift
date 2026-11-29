@@ -108,7 +108,7 @@ struct SetPickerView: View {
                         }
                     }
                 }
-                if mode != .solo || true {
+                Group {
                     VStack(alignment: .leading, spacing: 4) {
                         ForEach(skills) { c in
                             HStack(alignment: .top, spacing: 6) {

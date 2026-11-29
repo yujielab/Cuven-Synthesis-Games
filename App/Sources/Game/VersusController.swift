@@ -1,6 +1,7 @@
 import MergeCore
 import Observation
 import SwiftUI
+import UIKit
 
 /// Drives a versus match (「合成占领」) against the computer or an online player.
 @Observable
@@ -74,8 +75,9 @@ final class VersusController: JarSceneDriver {
         let aiSet = ["A", "B", "C"].filter { $0 != mySet }.randomElement() ?? "B"
         let setup = MatchSetup(seed: UInt32.random(in: 1...UInt32.max), firstSeat: Int.random(in: 0...1),
                                sets: [mySet, aiSet], names: [app.nickname, "电脑 · \(level.title)"])
-        match = Match(setup: setup)
-        scene = JarScene(config: match.world.config, ownerSets: setup.sets, versus: true)
+        let m = Match(setup: setup)
+        match = m
+        scene = JarScene(config: m.world.config, ownerSets: setup.sets, versus: true)
         scene.driver = self
         beginTurn()
     }
@@ -84,9 +86,10 @@ final class VersusController: JarSceneDriver {
         self.app = app
         opponent = .online(client)
         localSeat = client.seat ?? 0
-        match = Match(setup: setup)
+        let m = Match(setup: setup)
+        match = m
         matchNumber = matchId
-        scene = JarScene(config: match.world.config, ownerSets: setup.sets, versus: true)
+        scene = JarScene(config: m.world.config, ownerSets: setup.sets, versus: true)
         scene.driver = self
         client.onMessage = { [weak self] m in self?.onServer(m) }
         beginTurn()

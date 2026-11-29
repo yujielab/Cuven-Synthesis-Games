@@ -1,6 +1,7 @@
 import MergeCore
 import Observation
 import SwiftUI
+import UIKit
 
 /// Drives a solo "经典" game: physics, rendering, feedback and the HUD state.
 @Observable
@@ -33,8 +34,9 @@ final class SoloController: JarSceneDriver {
         self.set = set
         self.app = app
         best = app.profile.soloBest[set] ?? 0
-        game = SoloGame(set: set, seed: UInt64.random(in: 1...UInt64.max))
-        scene = JarScene(config: game.world.config, ownerSets: [set], versus: false)
+        let g = SoloGame(set: set, seed: UInt64.random(in: 1...UInt64.max))
+        game = g
+        scene = JarScene(config: g.world.config, ownerSets: [set], versus: false)
         scene.driver = self
         scene.aimEnabled = true
         refreshHeld()
