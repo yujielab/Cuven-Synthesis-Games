@@ -177,6 +177,13 @@ final class RoomClient {
         }
     }
 
+    /// Reopens the socket; the server answers with a full state sync.
+    func resync() {
+        guard code != nil, !leaving else { return }
+        attempts = 0
+        open()
+    }
+
     /// Call when the app returns to the foreground.
     func resume() {
         guard code != nil, !leaving else { return }

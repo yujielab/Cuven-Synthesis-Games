@@ -341,8 +341,9 @@ final class VersusController: JarSceneDriver {
                 show("主角能量满了!", "轮到你时可以呼叫主角", tint: 0xF5B700)
                 Haptics.shared.success()
             }
-        case .finished(let w):
-            finish(winner: w)
+        case .finished:
+            // Use the current state: an authoritative snapshot may have just been applied.
+            finish(winner: match.winner)
         }
     }
 
@@ -413,12 +414,29 @@ final class VersusController: JarSceneDriver {
             }
         case let .result(seat, ply, snapshot):
             guard seat != localSeat else { return }
-            if match.isResolving && dropPly == ply {
+            if match.isResolving && dropPly == ply && dropSeat == seat {
+                // Still animating that drop locally: adopt the result when it settles.
                 pendingResults[ply] = snapshot
-            } else if snapshot.ply > match.ply || (snapshot.ply == match.ply && match.phase != .finished) {
+            } else if snapshot.ply >= match.ply && !(match.isResolving && dropSeat == localSeat) {
+                // The sender's simulation is authoritative for its own turn.
                 match.apply(snapshot)
                 scene.sync(match.world.bodies)
-                if snapshot.finished { finish(winner: match.winner) } else { beginTurn() }
+                if snapshot.finished {
+                    if finished {
+                        winner = match.winner
+                        refreshHUD()
+                    } else {
+                        finish(winner: match.winner)
+                    }
+                } else {
+                    beginTurn()
+                }
+            }
+        case let .error(code, _):
+            if code == "bad_turn" || code == "bad_result" {
+                // Out of step with the server: reconnect to receive a full sync.
+                show("同步中…", "正在和对手重新对齐", tint: 0x8A8A8A)
+                client?.resync()
             }
         case let .sync(setup, _, snapshot, pending, hero, finishedFlag):
             guard let setup else { return }

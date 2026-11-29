@@ -39,7 +39,7 @@ final class SoloController: JarSceneDriver {
         self.daily = daily
         self.app = app
         best = daily ? (app.profile.dailyBest[Daily.dayKey()] ?? 0) : (app.profile.soloBest[set] ?? 0)
-        let saved = daily ? nil : UserDefaults.standard.data(forKey: Self.saveKey(set))
+        let saved: SoloGame? = daily ? nil : UserDefaults.standard.data(forKey: Self.saveKey(set))
             .flatMap { try? JSONDecoder().decode(SoloGame.self, from: $0) }
         let resumed = saved.map { !$0.isOver } ?? false
         let g = resumed ? saved! : SoloGame(set: set, seed: daily ? Daily.seed() : UInt64.random(in: 1...UInt64.max))
