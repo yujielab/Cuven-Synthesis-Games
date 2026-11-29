@@ -82,7 +82,7 @@ shoot() {
 }
 
 run_device() {
-  local tag="$1" type="$2"
+  local tag="$1" type="$2" variant="${3:-}"
   [ -z "$type" ] && { echo "no device type for $tag"; return; }
   local udid rt
   rt=$(runtime_for "$type")
@@ -92,6 +92,30 @@ run_device() {
   xcrun simctl bootstatus "$udid" -b >/dev/null
   xcrun simctl status_bar "$udid" override --time "9:41" --batteryLevel 100 --cellularBars 4 >/dev/null 2>&1 || true
   xcrun simctl install "$udid" "$APP"
+  xcrun simctl io "$udid" enumerate > "$OUT/$tag-enumerate.txt" 2>&1 || true
+  if [ "$variant" = "inner" ] || [ "$variant" = "inner-land" ]; then
+    # Unfold: power the inner display on and the outer one off.
+    local inner outer
+    inner=$(grep -oiE 'screen ?id[^0-9]*[0-9]+' "$OUT/$tag-enumerate.txt" | grep -oE '[0-9]+' | sort -n | tail -1)
+    outer=$(grep -oiE 'screen ?id[^0-9]*[0-9]+' "$OUT/$tag-enumerate.txt" | grep -oE '[0-9]+' | sort -n | head -1)
+    inner=${inner:-3}; outer=${outer:-1}
+    echo "unfold: inner=$inner outer=$outer"
+    xcrun simctl io "$udid" screenConfig --display="$inner" power on || true
+    xcrun simctl io "$udid" screenConfig --display="$outer" power off || true
+    if [ "$variant" = "inner-land" ]; then
+      xcrun simctl io "$udid" screenConfig --display="$inner" geometry 2853x2007 || \
+      xcrun simctl io "$udid" screenConfig --display="$inner" geometry 951x669@3 || true
+    fi
+    sleep 3
+  fi
+  upload "$OUT/$tag-enumerate.txt" "$tag-enumerate.txt"
+  if [ -n "$variant" ]; then
+    shoot "$udid" "$tag" home 6 -uiUnlockAll YES
+    shoot "$udid" "$tag" solo 25 -uiAutoplay YES -uiSet B
+    shoot "$udid" "$tag" versus 45 -uiAutoplay YES -uiSet C
+    xcrun simctl shutdown "$udid" || true
+    return
+  fi
   shoot "$udid" "$tag" home 6 -uiUnlockAll YES
   shoot "$udid" "$tag" tutorial 5
   shoot "$udid" "$tag" picker 5
@@ -107,6 +131,8 @@ DUO=$(pick_type 'iPhone Duo')
 echo "Phone: $PHONE  Duo: $DUO"
 upload "$OUT/devicetypes.txt" "devicetypes.txt"
 upload "$OUT/simctl-help.txt" "simctl-help.txt"
+run_device duoin "$DUO" inner
+run_device duoland "$DUO" inner-land
 run_device duo "$DUO"
 run_device phone "$PHONE"
 ls -la "$OUT"

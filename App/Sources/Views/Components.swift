@@ -231,6 +231,25 @@ struct GameLayout<Top: View, Bottom: View, Side: View>: View {
 
     var body: some View {
         GeometryReader { geo in
+            content(geo)
+                .overlay(alignment: .bottomLeading) {
+                    if DebugLaunch.screen != nil {
+                        Text("\(Int(geo.size.width))×\(Int(geo.size.height)) \(mode(geo.size))")
+                            .font(.system(size: 9, weight: .bold, design: .monospaced))
+                            .padding(2).background(.white.opacity(0.7))
+                            .allowsHitTesting(false)
+                    }
+                }
+        }
+    }
+
+    private func mode(_ size: CGSize) -> String {
+        if size.width > size.height * 1.15 { return "wide" }
+        return size.width / max(size.height, 1) > 0.6 ? "roomy" : "tall"
+    }
+
+    @ViewBuilder
+    private func content(_ geo: GeometryProxy) -> some View {
             let wide = geo.size.width > geo.size.height * 1.15
             if wide {
                 let half = geo.size.width / 2
@@ -265,7 +284,6 @@ struct GameLayout<Top: View, Bottom: View, Side: View>: View {
                 }
                 .padding(.horizontal, 10)
             }
-        }
     }
 }
 
