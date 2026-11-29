@@ -26,6 +26,34 @@ final class BodyNode: SKNode {
     var inDanger = false
     var sweat: SKSpriteNode?
     private var currentSet = ""
+    private var numberLabel: SKLabelNode?
+
+    func setTierNumber(visible: Bool) {
+        guard visible, tier > 0 else { numberLabel?.removeFromParent(); numberLabel = nil; return }
+        let label = numberLabel ?? {
+            let l = SKLabelNode(fontNamed: "AvenirNext-Heavy")
+            l.verticalAlignmentMode = .center
+            l.horizontalAlignmentMode = .center
+            l.zPosition = 6
+            let bg = SKShapeNode(circleOfRadius: 1)
+            bg.name = "bg"
+            bg.zPosition = -1
+            bg.lineWidth = 0
+            l.addChild(bg)
+            addChild(l)
+            numberLabel = l
+            return l
+        }()
+        label.text = "\(tier)"
+        let fs = max(9, min(16, radius * 0.42))
+        label.fontSize = fs
+        label.fontColor = .white
+        label.position = CGPoint(x: 0, y: -radius * 0.78)
+        if let bg = label.childNode(withName: "bg") as? SKShapeNode {
+            bg.path = CGPath(ellipseIn: CGRect(x: -fs * 0.72, y: -fs * 0.72, width: fs * 1.44, height: fs * 1.44), transform: nil)
+            bg.fillColor = Theme.tierColor(tier).withAlphaComponent(0.95)
+        }
+    }
 
     init(body: Body) {
         bodyId = body.id
@@ -113,6 +141,7 @@ final class JarScene: SKScene {
     /// Seat that may capture (versus): opponent pieces of highlightTier glow in this seat's colour.
     private var highlightSeat: Int?
     var dangerLevel: Double = 0
+    var showTierNumbers = false
 
     init(config: JarConfig, ownerSets: [String], versus: Bool) {
         self.config = config
@@ -218,6 +247,7 @@ final class JarScene: SKScene {
             let flipped = node.configure(tier: b.tier, owner: b.owner, set: set, radius: CGFloat(b.radius),
                                          versus: versus, danger: danger)
             if flipped { flip(node) }
+            node.setTierNumber(visible: showTierNumbers)
             let target = scenePoint(b.pos)
             let dx = target.x - node.position.x, dy = target.y - node.position.y
             if dx * dx + dy * dy > 400 && node.parent != nil && node.position != .zero {

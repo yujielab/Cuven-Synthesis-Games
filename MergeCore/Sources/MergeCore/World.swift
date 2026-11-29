@@ -68,7 +68,7 @@ public enum WorldEvent: Equatable, Sendable {
     case impact(id: Int, strength: Double)
 }
 
-public struct World: Sendable {
+public struct World: Sendable, Codable {
     public static let dt: Double = 1.0 / 120.0
     /// How far "nearby" skills reach beyond touching (jar units).
     public static let reach: Double = 40

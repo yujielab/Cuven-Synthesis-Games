@@ -20,8 +20,43 @@ struct Profile: Codable {
     var bestChain: Int = 0
     var heroesCalled: Int = 0
     var seenTutorial: Bool = false
+    var seenSoloCoach: Bool = false
+    var seenVersusCoach: Bool = false
     var lastSet: String = "A"
     var lastAILevel: Int = 1
+    /// Daily challenge best score per day ("yyyy-MM-dd").
+    var dailyBest: [String: Int] = [:]
+    var dailyStreak: Int = 0
+    var lastDailyDay: String = ""
+
+    init() {}
+
+    /// Tolerant decoding: fields added in later versions fall back to defaults.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        func v<T: Decodable>(_ k: CodingKeys, _ d: T) -> T { (try? c.decodeIfPresent(T.self, forKey: k)) ?? d }
+        nickname = v(.nickname, "")
+        xp = v(.xp, 0)
+        made = v(.made, [:])
+        trophies = v(.trophies, [:])
+        soloBest = v(.soloBest, [:])
+        soloGames = v(.soloGames, 0)
+        versusWins = v(.versusWins, 0)
+        versusLosses = v(.versusLosses, 0)
+        onlineWins = v(.onlineWins, 0)
+        onlineLosses = v(.onlineLosses, 0)
+        aiWins = v(.aiWins, [:])
+        bestChain = v(.bestChain, 0)
+        heroesCalled = v(.heroesCalled, 0)
+        seenTutorial = v(.seenTutorial, false)
+        seenSoloCoach = v(.seenSoloCoach, false)
+        seenVersusCoach = v(.seenVersusCoach, false)
+        lastSet = v(.lastSet, "A")
+        lastAILevel = v(.lastAILevel, 1)
+        dailyBest = v(.dailyBest, [:])
+        dailyStreak = v(.dailyStreak, 0)
+        lastDailyDay = v(.lastDailyDay, "")
+    }
 
     func madeCount(_ c: CharacterInfo) -> Int { made[String(c.id)] ?? 0 }
     func trophyCount(_ c: CharacterInfo) -> Int { trophies[String(c.id)] ?? 0 }
@@ -29,11 +64,47 @@ struct Profile: Codable {
 }
 
 struct Settings: Codable {
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        sound = (try? c.decode(Bool.self, forKey: .sound)) ?? true
+        haptics = (try? c.decode(Bool.self, forKey: .haptics)) ?? true
+        gentle = (try? c.decode(Bool.self, forKey: .gentle)) ?? false
+        tierNumbers = (try? c.decode(Bool.self, forKey: .tierNumbers)) ?? false
+        serverURL = (try? c.decode(String.self, forKey: .serverURL)) ?? "https://merge-party.cuven-team.workers.dev"
+    }
+
     var sound: Bool = true
     var haptics: Bool = true
     /// Gentle mode: no heartbeat / danger pressure effects.
     var gentle: Bool = false
+    /// Colour-blind friendly: print the tier number on every ring.
+    var tierNumbers: Bool = false
     var serverURL: String = "https://merge-party.cuven-team.workers.dev"
+}
+
+/// Daily challenge: everyone gets the same drop sequence and set each day.
+enum Daily {
+    static func dayKey(_ date: Date = .now) -> String {
+        let f = DateFormatter()
+        f.calendar = Calendar(identifier: .gregorian)
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TimeZone(identifier: "Asia/Shanghai")
+        f.dateFormat = "yyyy-MM-dd"
+        return f.string(from: date)
+    }
+
+    static func seed(_ day: String = dayKey()) -> UInt64 {
+        var h: UInt64 = 1469598103934665603
+        for b in day.utf8 { h = (h ^ UInt64(b)) &* 1099511628211 }
+        return h
+    }
+
+    /// The day's character set rotates A → B → C.
+    static func set(_ day: String = dayKey()) -> String {
+        ["A", "B", "C"][Int(seed(day) % 3)]
+    }
 }
 
 /// 除草检定 rank ladder.
@@ -60,7 +131,7 @@ enum Rank {
 
 enum Route: Hashable {
     case setPicker(GameMode)
-    case solo(set: String)
+    case solo(set: String, daily: Bool = false)
     case versusAI(set: String, level: AILevel)
     case onlineLobby
     case online(code: String, set: String)

@@ -186,7 +186,8 @@ struct OnlineLobbyView: View {
             app.room = nil
             return
         }
-        guard !info.full else {
+        let rejoining = UserDefaults.standard.string(forKey: "room.token.\(code)") != nil
+        guard !info.full || rejoining else {
             error = "房间已满"
             code = ""
             app.room = nil

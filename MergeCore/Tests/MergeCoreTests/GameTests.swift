@@ -300,6 +300,24 @@ final class HeroTests: XCTestCase {
 }
 
 final class SoloTests: XCTestCase {
+    func testSoloSaveRoundTrip() throws {
+        var g = SoloGame(set: "B", seed: 12)
+        for i in 0..<20 {
+            if g.canDrop { g.drop(at: Double(30 + (i * 37) % 300)) }
+            for _ in 0..<40 { _ = g.advance(1.0 / 60) }
+        }
+        let data = try JSONEncoder().encode(g)
+        var r = try JSONDecoder().decode(SoloGame.self, from: data)
+        XCTAssertEqual(r.world.bodies, g.world.bodies)
+        XCTAssertEqual(r.score, g.score)
+        XCTAssertEqual(r.current, g.current)
+        // Both continue identically.
+        var a = g
+        a.drop(at: 100); r.drop(at: 100)
+        for _ in 0..<120 { _ = a.advance(1.0 / 60); _ = r.advance(1.0 / 60) }
+        XCTAssertEqual(a.world.bodies, r.world.bodies)
+    }
+
     func testSoloEndsWhenStackingOnePoint() {
         var g = SoloGame(set: "A", seed: 4)
         var t = 0.0

@@ -28,6 +28,14 @@ struct SetPickerView: View {
                     }
                     BigButton(title: startTitle, icon: "play.fill", tint: Theme.accent) { start() }
                         .padding(.top, 4)
+                    if mode == .solo {
+                        let day = Daily.dayKey()
+                        let dset = Daily.set(day)
+                        BigButton(title: "每日挑战", subtitle: "今天全员同一副牌 · \(Catalog.shared.set(dset)?.name ?? "") · 今日最高 \(app.profile.dailyBest[day] ?? 0)",
+                                  icon: "calendar", tint: Color(hex: 0x5CC46B)) {
+                            app.open(.solo(set: dset, daily: true))
+                        }
+                    }
                 }
                 .padding(20)
                 .frame(maxWidth: 600)

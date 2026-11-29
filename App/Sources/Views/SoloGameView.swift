@@ -3,10 +3,12 @@ import SwiftUI
 
 struct SoloGameView: View {
     let set: String
+    var daily = false
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
     @State private var controller: SoloController?
     @State private var showPause = false
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         ZStack {
@@ -26,14 +28,18 @@ struct SoloGameView: View {
                         .animation(.spring(duration: 0.3), value: t)
                         .allowsHitTesting(false)
                 }
+                if !app.profile.seenSoloCoach && c.drops == 0 && !c.isOver {
+                    CoachMark(text: "按住屏幕左右拖动瞄准\n松手就投下去，同色会合成!")
+                }
                 if c.isOver {
                     Color.black.opacity(0.25).ignoresSafeArea()
-                    ResultCard(headline: c.score >= c.best && c.score > 0 ? "新纪录!" : "罐子满啦",
+                    ResultCard(headline: daily ? "今日挑战完成!" : (c.score >= c.best && c.score > 0 ? "新纪录!" : "罐子满啦"),
                                tint: Theme.setColor(set),
                                lines: [("分数", "\(c.score)"), ("最高纪录", "\(max(c.best, c.score))"),
                                        ("投放次数", "\(c.drops)"), ("最长连锁", "\(c.bestChain) 连")],
                                report: c.report, hero: Catalog.shared.crown(of: set),
-                               primary: ("再来一局", { c.restart() }), secondary: ("返回", { dismiss() }))
+                               primary: ("再来一局", { c.restart() }), secondary: ("返回", { dismiss() }),
+                               extra: daily ? "今日最高 \(app.profile.dailyBest[Daily.dayKey()] ?? 0) · 连续挑战 \(app.profile.dailyStreak) 天" : nil)
                 }
                 if showPause {
                     pauseOverlay(c)
@@ -43,9 +49,21 @@ struct SoloGameView: View {
         .toolbar(.hidden, for: .navigationBar)
         .statusBarHidden()
         .onAppear {
-            if controller == nil { controller = SoloController(set: set, app: app) }
+            if controller == nil { controller = SoloController(set: set, daily: daily, app: app) }
         }
-        .onDisappear { controller?.paused = true }
+        .onDisappear {
+            controller?.save()
+            controller?.paused = true
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active, let c = controller {
+                c.save()
+                if !c.isOver { c.paused = true; showPause = true }
+            }
+        }
+        .onChange(of: controller?.drops ?? 0) { _, n in
+            if n > 0 && !app.profile.seenSoloCoach { app.updateProfile { $0.seenSoloCoach = true } }
+        }
     }
 
     private func topBar(_ c: SoloController) -> some View {
@@ -61,7 +79,7 @@ struct SoloGameView: View {
             }
             Spacer()
             VStack(alignment: .trailing, spacing: 0) {
-                Text("最高").font(.system(size: 11, weight: .bold, design: .rounded)).opacity(0.6)
+                Text(daily ? "今日最高" : "最高").font(.system(size: 11, weight: .bold, design: .rounded)).opacity(0.6)
                 Text("\(max(c.best, c.score))").font(.system(size: 18, weight: .heavy, design: .rounded))
             }
             VStack(spacing: 2) {

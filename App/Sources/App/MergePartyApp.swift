@@ -51,8 +51,8 @@ struct RootView: View {
         switch route {
         case .setPicker(let mode):
             SetPickerView(mode: mode)
-        case .solo(let set):
-            SoloGameView(set: set)
+        case .solo(let set, let daily):
+            SoloGameView(set: set, daily: daily)
         case .versusAI(let set, let level):
             VersusGameView(mySet: set, level: level)
         case .onlineLobby:

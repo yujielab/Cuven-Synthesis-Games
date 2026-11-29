@@ -7,6 +7,7 @@ import UIKit
 @Observable
 final class SoloController: JarSceneDriver {
     let set: String
+    let daily: Bool
     let scene: JarScene
     private(set) var game: SoloGame
     private(set) var score = 0
@@ -31,20 +32,45 @@ final class SoloController: JarSceneDriver {
     @ObservationIgnored private var recorded = false
     @ObservationIgnored private var autoClock: Double = 1
 
-    init(set: String, app: AppModel) {
+    init(set: String, daily: Bool = false, app: AppModel) {
         self.set = set
+        self.daily = daily
         self.app = app
-        best = app.profile.soloBest[set] ?? 0
-        let g = SoloGame(set: set, seed: UInt64.random(in: 1...UInt64.max))
+        best = daily ? (app.profile.dailyBest[Daily.dayKey()] ?? 0) : (app.profile.soloBest[set] ?? 0)
+        let saved = daily ? nil : UserDefaults.standard.data(forKey: Self.saveKey(set))
+            .flatMap { try? JSONDecoder().decode(SoloGame.self, from: $0) }
+        let resumed = saved.map { !$0.isOver } ?? false
+        let g = resumed ? saved! : SoloGame(set: set, seed: daily ? Daily.seed() : UInt64.random(in: 1...UInt64.max))
         game = g
         scene = JarScene(config: g.world.config, ownerSets: [set], versus: false)
         scene.driver = self
         scene.aimEnabled = true
+        scene.showTierNumbers = app.settings.tierNumbers
         refreshHeld()
+        if resumed {
+            score = g.score
+            drops = g.drops
+            heroMeter = g.heroMeter
+            scene.sync(g.world.bodies)
+            show("已恢复上一局", "继续加油!")
+        }
+    }
+
+    static func saveKey(_ set: String) -> String { "solo.save.v1.\(set)" }
+
+    /// Saves the run so it survives the app being closed.
+    func save() {
+        guard !daily, !isOver, game.drops > 0, let data = try? JSONEncoder().encode(game) else { return }
+        UserDefaults.standard.set(data, forKey: Self.saveKey(set))
+    }
+
+    private func clearSave() {
+        UserDefaults.standard.removeObject(forKey: Self.saveKey(set))
     }
 
     func restart() {
-        game = SoloGame(set: set, seed: UInt64.random(in: 1...UInt64.max))
+        clearSave()
+        game = SoloGame(set: set, seed: daily ? Daily.seed() : UInt64.random(in: 1...UInt64.max))
         scene.reset()
         isOver = false
         report = nil
@@ -119,6 +145,7 @@ final class SoloController: JarSceneDriver {
             SoundEngine.shared.drop()
             Haptics.shared.select()
             refreshHeld()
+            if game.drops % 3 == 0 { save() }
         }
     }
 
@@ -168,19 +195,33 @@ final class SoloController: JarSceneDriver {
 
     private func finish() {
         isOver = true
+        clearSave()
         scene.aimEnabled = false
         scene.setHeld(tier: nil, owner: 0, x: aimX)
         SoundEngine.shared.lose()
         guard !recorded, let app else { return }
         recorded = true
-        let made = Set(madeTiers).compactMap { Catalog.shared.character(set: set, tier: $0) }
+        let made = madeTiers.compactMap { Catalog.shared.character(set: set, tier: $0) }
         let xp = min(120, 8 + game.score / 60)
         let newBest = game.score > best
-        report = app.record(made: made, captured: [], xp: xp) { p in
+        let score = game.score
+        let chain = game.bestChain
+        let isDaily = daily
+        let today = Daily.dayKey()
+        let yesterday = Daily.dayKey(Date(timeIntervalSinceNow: -86_400))
+        report = app.record(made: made, captured: [], xp: xp + (isDaily ? 15 : 0)) { p in
             p.soloGames += 1
-            p.lastSet = set
-            p.bestChain = max(p.bestChain, game.bestChain)
-            if game.score > p.soloBest[set] ?? 0 { p.soloBest[set] = game.score }
+            p.bestChain = max(p.bestChain, chain)
+            if isDaily {
+                if p.lastDailyDay != today {
+                    p.dailyStreak = p.lastDailyDay == yesterday ? p.dailyStreak + 1 : 1
+                    p.lastDailyDay = today
+                }
+                p.dailyBest[today] = max(p.dailyBest[today] ?? 0, score)
+            } else {
+                p.lastSet = set
+                if score > p.soloBest[set] ?? 0 { p.soloBest[set] = score }
+            }
         }
         if newBest { best = game.score }
     }

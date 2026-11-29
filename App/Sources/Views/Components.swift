@@ -244,3 +244,29 @@ struct GameLayout<Top: View, Bottom: View, Side: View>: View {
         }
     }
 }
+
+/// First-time hint with a sliding finger.
+struct CoachMark: View {
+    let text: String
+    @State private var slide = false
+
+    var body: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "hand.point.up.left.fill")
+                .font(.system(size: 44))
+                .foregroundStyle(.white)
+                .shadow(color: .black.opacity(0.3), radius: 4)
+                .offset(x: slide ? 60 : -60)
+                .animation(.easeInOut(duration: 1.1).repeatForever(), value: slide)
+            Text(text)
+                .font(.system(size: 16, weight: .heavy, design: .rounded))
+                .multilineTextAlignment(.center)
+                .foregroundStyle(.white)
+                .padding(.horizontal, 16).padding(.vertical, 10)
+                .background(Capsule().fill(Color.black.opacity(0.55)))
+        }
+        .onAppear { slide = true }
+        .allowsHitTesting(false)
+        .transition(.opacity)
+    }
+}

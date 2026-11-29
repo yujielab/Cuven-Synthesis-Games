@@ -37,6 +37,9 @@ final class VersusController: JarSceneDriver {
     private(set) var bestChain = [0, 0]
     private(set) var heroes = [0, 0]
     private(set) var lead: Int?
+    /// Latest emote bubble to show (seat + emoji).
+    private(set) var emote: (seat: Int, text: String)?
+    static let emotes = ["👋", "😆", "😭", "😤", "👍", "🙏"]
     var paused = false
 
     @ObservationIgnored private weak var app: AppModel?
@@ -57,6 +60,7 @@ final class VersusController: JarSceneDriver {
     @ObservationIgnored private var lastTickSecond = 99
     @ObservationIgnored private var recorded = false
     @ObservationIgnored private var turnAnnounced = -1
+    @ObservationIgnored private var emoteClock: Double = 0
 
     var setup: MatchSetup { match.setup }
     var sets: [String] { match.setup.sets }
@@ -80,6 +84,7 @@ final class VersusController: JarSceneDriver {
         match = m
         scene = JarScene(config: m.world.config, ownerSets: setup.sets, versus: true)
         scene.driver = self
+        scene.showTierNumbers = app.settings.tierNumbers
         beginTurn()
     }
 
@@ -92,6 +97,7 @@ final class VersusController: JarSceneDriver {
         matchNumber = matchId
         scene = JarScene(config: m.world.config, ownerSets: setup.sets, versus: true)
         scene.driver = self
+        scene.showTierNumbers = app.settings.tierNumbers
         client.onMessage = { [weak self] m in self?.onServer(m) }
         beginTurn()
     }
@@ -136,6 +142,10 @@ final class VersusController: JarSceneDriver {
         if toast != nil {
             toastClock -= dt
             if toastClock <= 0 { toast = nil }
+        }
+        if emote != nil {
+            emoteClock -= dt
+            if emoteClock <= 0 { emote = nil }
         }
         guard !paused else { return }
         if finished { scene.sync(match.world.bodies); return }
@@ -433,6 +443,8 @@ final class VersusController: JarSceneDriver {
             finish(winner: Seat.other(loser))
         case let .rematchVote(seat):
             rematchVotes.insert(seat)
+        case let .emote(seat, id):
+            if seat != localSeat { showEmote(seat: seat, id: id); Haptics.shared.select() }
         case let .peer(_, connected):
             if !connected { show("对手掉线了", "等待对方重连（60 秒）", tint: 0x8A8A8A) }
             else { show("对手回来了", "继续对战!", tint: 0x5CC46B) }
@@ -479,7 +491,7 @@ final class VersusController: JarSceneDriver {
         guard !recorded, let app else { return }
         recorded = true
         let won = w == localSeat
-        let made = Set(madeTiers).compactMap { Catalog.shared.character(set: sets[localSeat], tier: $0) }
+        let made = madeTiers.compactMap { Catalog.shared.character(set: sets[localSeat], tier: $0) }
         var xp: Int
         switch opponent {
         case .ai(let l): xp = won ? 22 + 10 * l.rawValue : 8
@@ -525,5 +537,13 @@ final class VersusController: JarSceneDriver {
 
     func sendEmote(_ id: Int) {
         client?.send(.emote(id: id))
+        showEmote(seat: localSeat, id: id)
+    }
+
+    private func showEmote(seat: Int, id: Int) {
+        guard id >= 0 && id < Self.emotes.count else { return }
+        emote = (seat, Self.emotes[id])
+        emoteClock = 2.2
+        SoundEngine.shared.tap()
     }
 }

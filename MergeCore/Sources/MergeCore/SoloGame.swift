@@ -8,7 +8,7 @@ public enum SoloEvent: Equatable, Sendable {
     case gameOver(score: Int)
 }
 
-public struct SoloGame: Sendable {
+public struct SoloGame: Sendable, Codable {
     public static let dangerSeconds: Double = 2.5
     public static let newPieceGrace: Double = 1.5
     public static let dropCooldown: Double = 0.5

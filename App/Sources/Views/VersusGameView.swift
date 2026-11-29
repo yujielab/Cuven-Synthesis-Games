@@ -102,8 +102,28 @@ struct VersusBoard: View {
                     .animation(.spring(duration: 0.3), value: t)
                     .allowsHitTesting(false)
             }
+            if let e = c.emote {
+                VStack {
+                    Text(e.text).font(.system(size: 54))
+                        .padding(14)
+                        .background(Circle().fill(.white))
+                        .overlay(Circle().strokeBorder(Theme.seatSwiftUI(e.seat == me ? 0 : 1), lineWidth: 4))
+                        .shadow(radius: 6)
+                        .padding(.top, e.seat == me ? 230 : 40)
+                        .transition(.scale.combined(with: .opacity))
+                    Spacer()
+                }
+                .animation(.spring(duration: 0.3, bounce: 0.5), value: e.text)
+                .allowsHitTesting(false)
+            }
+            if !app.profile.seenVersusCoach && c.isMyTurn {
+                CoachMark(text: "轮到你啦：拖动瞄准、松手投放\n点下方的小角色可以换一只投")
+            }
             if c.finished { resultOverlay }
             if showPause { pauseOverlay }
+        }
+        .onChange(of: c.turnsLeft[c.localSeat]) { _, _ in
+            if !app.profile.seenVersusCoach { app.updateProfile { $0.seenVersusCoach = true } }
         }
     }
 
@@ -231,7 +251,7 @@ struct VersusBoard: View {
     }
 
     private var emotePicker: some View {
-        let emotes = ["👋", "😆", "😭", "😤", "👍", "🙏"]
+        let emotes = VersusController.emotes
         return HStack(spacing: 8) {
             ForEach(Array(emotes.enumerated()), id: \.offset) { i, e in
                 Button(e) { c.sendEmote(i); showEmotes = false }.font(.system(size: 28))
