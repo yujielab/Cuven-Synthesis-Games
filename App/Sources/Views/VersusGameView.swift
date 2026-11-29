@@ -80,7 +80,7 @@ struct VersusBoard: View {
             GameLayout(scene: c.scene) {
                 VStack(spacing: 5) {
                     HStack(spacing: 6) {
-                        RoundIconButton(icon: "pause.fill") { showPause = true }
+                        RoundIconButton(icon: "pause.fill", label: "菜单") { showPause = true }
                         miniCard(seat: me)
                         miniCard(seat: opp)
                     }
@@ -90,7 +90,7 @@ struct VersusBoard: View {
             } bottom: {
                 VersusControlBar(controller: c)
             } side: {
-                HStack { RoundIconButton(icon: "pause.fill") { showPause = true }; Spacer() }
+                HStack { RoundIconButton(icon: "pause.fill", label: "菜单") { showPause = true }; Spacer() }
                 playerPanel(seat: opp, compact: false)
                 turnBanner
                 playerPanel(seat: me, compact: false)
@@ -311,6 +311,7 @@ private struct VersusControlBar: View {
             .buttonStyle(PressableStyle())
             .disabled(!myTurn)
             .opacity(myTurn ? 1 : 0.55)
+            .accessibilityLabel("交换要投的角色")
 
             if !vertical { Spacer(minLength: 0) }
             heroButton
@@ -319,6 +320,7 @@ private struct VersusControlBar: View {
                     Image(systemName: "face.smiling").font(.system(size: 20, weight: .bold)).foregroundStyle(Theme.ink)
                         .frame(width: 44, height: 44).glassEffect(.regular.interactive(), in: .circle)
                 }
+                .accessibilityLabel("发送表情")
                 .popover(isPresented: $showEmotes) { emotePicker.presentationCompactAdaptation(.popover) }
             }
         }
@@ -343,6 +345,7 @@ private struct VersusControlBar: View {
         }
         .buttonStyle(PressableStyle())
         .disabled(!c.canCallHero)
+        .accessibilityLabel(full ? "呼叫主角" : "主角能量 \(c.heroMeter[me]) / \(Match.heroMax)")
     }
 
     private var emotePicker: some View {

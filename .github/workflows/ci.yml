@@ -70,6 +70,7 @@ jobs:
             -destination 'generic/platform=iOS' \
             -archivePath "$RUNNER_TEMP/MergeParty.xcarchive" \
             CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO \
+            CURRENT_PROJECT_VERSION=${{ github.run_number }} \
             > "$RUNNER_TEMP/build.log" 2>&1 || {
               echo "::group::Compiler errors"
               grep -E "error:" "$RUNNER_TEMP/build.log" | sort -u | head -150

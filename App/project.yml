@@ -23,6 +23,8 @@ targets:
         buildPhase: resources
       - path: Resources/characters.json
         buildPhase: resources
+      - path: Resources/PrivacyInfo.xcprivacy
+        buildPhase: resources
       - path: Resources/Assets.xcassets
     dependencies:
       - package: MergeCore

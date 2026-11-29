@@ -19,9 +19,9 @@ struct SoloGameView: View {
                 } bottom: {
                     bottomBar(c)
                 } side: {
-                    topBar(c, showNext: false)
+                    topBar(c, showNext: false).frame(maxWidth: 320)
                     piecesPanel(c)
-                    SoloBottomBar(controller: c, set: set)
+                    SoloBottomBar(controller: c, set: set).frame(maxWidth: 320)
                 }
                 if let t = c.toast {
                     VStack { ToastView(toast: t).padding(.top, 70); Spacer() }
@@ -68,7 +68,7 @@ struct SoloGameView: View {
 
     private func topBar(_ c: SoloController, showNext: Bool = true) -> some View {
         HStack(spacing: 10) {
-            RoundIconButton(icon: "pause.fill") {
+            RoundIconButton(icon: "pause.fill", label: "暂停") {
                 c.paused = true
                 showPause = true
             }
@@ -201,6 +201,7 @@ private struct SoloBottomBar: View {
             }
             .buttonStyle(PressableStyle())
             .disabled(!full)
+            .accessibilityLabel(full ? "呼叫主角" : "主角能量 \(c.heroMeter) / \(SoloGame.heroMax)")
         }
         .padding(.bottom, 4)
     }

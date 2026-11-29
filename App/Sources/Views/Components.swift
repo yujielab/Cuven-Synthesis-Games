@@ -167,6 +167,7 @@ struct PressableStyle: ButtonStyle {
 /// Small round icon button (pause, close, help).
 struct RoundIconButton: View {
     let icon: String
+    var label: String = ""
     var action: () -> Void
     var body: some View {
         Button {
@@ -180,6 +181,7 @@ struct RoundIconButton: View {
                 .glassEffect(.regular.interactive(), in: .circle)
         }
         .buttonStyle(PressableStyle())
+        .accessibilityLabel(label.isEmpty ? icon : label)
     }
 }
 
