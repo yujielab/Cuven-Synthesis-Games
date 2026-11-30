@@ -112,6 +112,10 @@ jobs:
 
   screenshots:
     name: Simulator screenshots (iPhone + iPhone Duo)
+    # Only when a commit asks for it ("[shots]" in the message), and after the IPA is built,
+    # so the IPA never waits behind the (long) screenshot run for the macOS runner.
+    needs: ios
+    if: contains(github.event.head_commit.message, '[shots]')
     runs-on: xcode-27
     timeout-minutes: 80
     permissions:
