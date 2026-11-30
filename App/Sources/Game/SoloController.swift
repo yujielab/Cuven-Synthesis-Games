@@ -125,7 +125,7 @@ final class SoloController: JarSceneDriver {
             heartbeatClock -= dt
             if heartbeatClock <= 0 {
                 Haptics.shared.heartbeat()
-                heartbeatClock = 0.83 - 0.3 * danger
+                heartbeatClock = HapticCurve.heartbeatInterval(danger: danger)
             }
         }
         if toast != nil {

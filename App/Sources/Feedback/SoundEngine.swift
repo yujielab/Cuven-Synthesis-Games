@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import MergeCore
 
 /// All sounds are synthesised at launch (no audio files): soft pops, a pentatonic
 /// merge scale per character set, and short jingles.
@@ -8,23 +9,16 @@ final class SoundEngine {
 
     var enabled = true
 
-    enum Timbre: Int, CaseIterable {
-        case musicBox, marimba, bell
-    }
-
     private let engine = AVAudioEngine()
     private var players: [AVAudioPlayerNode] = []
     private var nextPlayer = 0
     private let format: AVAudioFormat
-    private var notes: [Timbre: [AVAudioPCMBuffer]] = [:]
+    private var notes: [Synth.Timbre: [AVAudioPCMBuffer]] = [:]
     private var sfx: [String: AVAudioPCMBuffer] = [:]
     private var started = false
     private var lastPlay: [String: TimeInterval] = [:]
 
-    static let sampleRate: Double = 44_100
-    /// Semitone offsets above C5 for successive chain steps (major pentatonic).
-    static let pentatonic = [0, 2, 4, 7, 9, 12, 14, 16, 19, 21, 24, 26]
-    static let minorPentatonic = [0, 3, 5, 7, 10, 12, 15, 17, 19, 22, 24, 27]
+    static let sampleRate: Double = Synth.sampleRate
 
     private init() {
         format = AVAudioFormat(standardFormatWithSampleRate: Self.sampleRate, channels: 1)!
@@ -65,19 +59,12 @@ final class SoundEngine {
         if !p.isPlaying { p.play() }
     }
 
-    static func timbre(for set: String) -> Timbre {
-        switch set {
-        case "B": .marimba
-        case "C": .bell
-        default: .musicBox
-        }
-    }
 
     // MARK: Public cues
 
     /// Merge note: pitch rises with the chain step.
     func merge(chain: Int, set: String) {
-        let t = Self.timbre(for: set)
+        let t = Synth.timbre(forSet: set)
         let list = notes[t] ?? []
         guard !list.isEmpty else { return }
         let idx = min(max(chain - 1, 0), list.count - 1)
@@ -99,125 +86,22 @@ final class SoundEngine {
     func crown() { play(sfx["crown"], key: "crown", minGap: 0.5) }
     func yourTurn() { play(sfx["turn"], key: "turn", minGap: 0.5, volume: 0.6) }
 
-    // MARK: Synthesis
+    // MARK: Synthesis (waveforms come from MergeCore.Synth, which is unit-tested)
 
-    private func buffer(seconds: Double, _ sample: (Double) -> Double) -> AVAudioPCMBuffer? {
-        let frames = AVAudioFrameCount(seconds * Self.sampleRate)
-        guard let buf = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames),
+    private func buffer(_ samples: [Float]) -> AVAudioPCMBuffer? {
+        guard let buf = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(samples.count)),
               let data = buf.floatChannelData?[0] else { return nil }
-        buf.frameLength = frames
-        for i in 0..<Int(frames) {
-            let t = Double(i) / Self.sampleRate
-            data[i] = Float(max(-1, min(1, sample(t))))
-        }
+        buf.frameLength = AVAudioFrameCount(samples.count)
+        for i in 0..<samples.count { data[i] = samples[i] }
         return buf
     }
 
-    private static func freq(semitonesFromC5 s: Double) -> Double { 523.25 * pow(2, s / 12) }
-
-    private func tone(_ f: Double, timbre: Timbre, length: Double = 0.45) -> AVAudioPCMBuffer? {
-        buffer(seconds: length) { t in
-            let attack = min(t / 0.004, 1)
-            switch timbre {
-            case .musicBox:
-                let env = attack * exp(-t * 7)
-                return env * (0.55 * sin(2 * .pi * f * t) + 0.25 * sin(2 * .pi * f * 2 * t) * exp(-t * 6)
-                              + 0.12 * sin(2 * .pi * f * 3.01 * t) * exp(-t * 14)) * 0.8
-            case .marimba:
-                let env = attack * exp(-t * 9)
-                return env * (0.7 * sin(2 * .pi * f * t) + 0.2 * sin(2 * .pi * f * 3.9 * t) * exp(-t * 30)) * 0.85
-            case .bell:
-                let env = attack * exp(-t * 5)
-                return env * (0.5 * sin(2 * .pi * f * t) + 0.3 * sin(2 * .pi * f * 2.76 * t) * exp(-t * 4)
-                              + 0.15 * sin(2 * .pi * f * 5.4 * t) * exp(-t * 9)) * 0.75
-            }
-        }
-    }
-
     private func buildSounds() {
-        for t in Timbre.allCases {
-            let scale = t == .marimba ? Self.minorPentatonic : Self.pentatonic
-            notes[t] = scale.compactMap { tone(Self.freq(semitonesFromC5: Double($0)), timbre: t) }
+        for t in Synth.Timbre.allCases {
+            notes[t] = (1...12).compactMap { buffer(Synth.mergeNote(chain: $0, timbre: t)) }
         }
-        var seed: UInt64 = 0x1234_5678
-        func noise() -> Double {
-            seed = seed &* 6364136223846793005 &+ 1442695040888963407
-            return Double(Int64(bitPattern: seed >> 11) % 1_000_000) / 1_000_000
-        }
-        sfx["drop"] = buffer(seconds: 0.12) { t in
-            let f = 380 - 1400 * t
-            return exp(-t * 30) * sin(2 * .pi * f * t) * 0.6
-        }
-        sfx["land"] = buffer(seconds: 0.1) { t in
-            exp(-t * 45) * (0.6 * sin(2 * .pi * 140 * t) + 0.25 * noise())
-        }
-        sfx["tap"] = buffer(seconds: 0.06) { t in exp(-t * 70) * sin(2 * .pi * 1200 * t) * 0.4 }
-        sfx["tick"] = buffer(seconds: 0.05) { t in exp(-t * 90) * sin(2 * .pi * 1800 * t) * 0.5 }
-        sfx["swap"] = buffer(seconds: 0.14) { t in
-            let f = 600 + 1800 * t
-            return exp(-t * 18) * sin(2 * .pi * f * t) * 0.45
-        }
-        sfx["capture"] = buffer(seconds: 0.35) { t in
-            let a = Self.freq(semitonesFromC5: 7), b = Self.freq(semitonesFromC5: 14)
-            let f = t < 0.09 ? a : b
-            let tt = t < 0.09 ? t : t - 0.09
-            return min(tt / 0.003, 1) * exp(-tt * 9) * (0.6 * sin(2 * .pi * f * t) + 0.2 * sin(4 * .pi * f * t))
-        }
-        sfx["bubble"] = buffer(seconds: 0.25) { t in
-            let f = 500 + 900 * sin(min(t * 9, .pi / 2))
-            return exp(-t * 14) * sin(2 * .pi * f * t) * 0.5
-        }
-        sfx["skill"] = buffer(seconds: 0.5) { t in
-            let f = 300 + 1500 * t
-            return min(t / 0.02, 1) * exp(-t * 5) * (0.35 * sin(2 * .pi * f * t) + 0.12 * noise())
-        }
-        sfx["overflow"] = buffer(seconds: 0.45) { t in
-            let f = 700 - 900 * t
-            return exp(-t * 6) * (0.4 * sin(2 * .pi * f * t) + 0.15 * noise())
-        }
-        let fanfare: [(Double, Double)] = [(0, 0), (4, 0.1), (7, 0.2), (12, 0.32)]
-        sfx["hero"] = buffer(seconds: 1.0) { t in
-            var v = 0.0
-            for (s, start) in fanfare where t >= start {
-                let tt = t - start
-                let f = Self.freq(semitonesFromC5: s - 12)
-                v += min(tt / 0.01, 1) * exp(-tt * 3.5) * (0.35 * sin(2 * .pi * f * tt) + 0.12 * sin(4 * .pi * f * tt))
-            }
-            return v * 0.8
-        }
-        sfx["crown"] = buffer(seconds: 1.2) { t in
-            var v = 0.0
-            for (i, s) in [0.0, 4, 7, 11, 14].enumerated() {
-                let start = Double(i) * 0.07
-                guard t >= start else { continue }
-                let tt = t - start
-                v += exp(-tt * 3) * sin(2 * .pi * Self.freq(semitonesFromC5: s) * tt) * 0.25
-            }
-            return v
-        }
-        sfx["turn"] = buffer(seconds: 0.3) { t in
-            let f = t < 0.1 ? Self.freq(semitonesFromC5: 0) : Self.freq(semitonesFromC5: 7)
-            return exp(-(t.truncatingRemainder(dividingBy: 0.1)) * 20) * sin(2 * .pi * f * t) * 0.45
-        }
-        sfx["win"] = buffer(seconds: 1.4) { t in
-            var v = 0.0
-            for (i, s) in [0.0, 4, 7, 12, 16, 19, 24].enumerated() {
-                let start = Double(i) * 0.09
-                guard t >= start else { continue }
-                let tt = t - start
-                v += exp(-tt * 4) * sin(2 * .pi * Self.freq(semitonesFromC5: s) * tt) * 0.22
-            }
-            return v
-        }
-        sfx["lose"] = buffer(seconds: 1.0) { t in
-            var v = 0.0
-            for (i, s) in [7.0, 3, 0, -5].enumerated() {
-                let start = Double(i) * 0.16
-                guard t >= start else { continue }
-                let tt = t - start
-                v += exp(-tt * 4) * sin(2 * .pi * Self.freq(semitonesFromC5: s - 12) * tt) * 0.3
-            }
-            return v
+        for e in Synth.Effect.allCases {
+            sfx[e.rawValue] = buffer(Synth.effect(e))
         }
     }
 }
