@@ -58,7 +58,7 @@ public enum Skill: String, Codable, Sendable, CaseIterable {
         case .spotlight: "叼走身边一只 4 级以下的角色，双倍得分"
         case .courage: "清空所有 3 级以下的角色，双倍得分"
         case .armor: "变重 3 倍，把整堆往下压"
-        case .subjugate: "打倒身边最大的角色（8 级以下），得分"
+        case .subjugate: "打倒身边最大的角色（5 级以下），得分"
         case .bigJump: "整个罐子跳起来，全部重新洗牌"
         case .matchmaker: "罐子里最近的一对同级角色冲向彼此"
         case .feast: "吃掉身边的 1–2 级角色，双倍得分"
