@@ -113,7 +113,7 @@ jobs:
   screenshots:
     name: Simulator screenshots (iPhone + iPhone Duo)
     runs-on: xcode-27
-    timeout-minutes: 45
+    timeout-minutes: 80
     permissions:
       contents: read
       id-token: write
