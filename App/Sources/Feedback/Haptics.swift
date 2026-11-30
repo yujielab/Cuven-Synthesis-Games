@@ -9,6 +9,8 @@ final class Haptics {
     var enabled = true
     private var engine: CHHapticEngine?
     private var lastFire: TimeInterval = 0
+    /// Landings have their own clock, so a bump never swallows the merge or capture right after it.
+    private var lastLand: TimeInterval = 0
     private let supports = CHHapticEngine.capabilitiesForHardware().supportsHaptics
     private let light = UIImpactFeedbackGenerator(style: .light)
     private let selection = UISelectionFeedbackGenerator()
@@ -68,7 +70,10 @@ final class Haptics {
     }
 
     func land(_ strength: Double) {
-        guard let taps = HapticCurve.land(strength: strength), !throttled(0.08) else { return }
+        guard let taps = HapticCurve.land(strength: strength) else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        guard now - lastLand >= 0.08, now - lastFire >= 0.05 else { return }
+        lastLand = now
         play(events(taps))
     }
 

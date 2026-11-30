@@ -366,7 +366,8 @@ public struct World: Sendable, Codable {
                 let b = bodies[j]
                 if b.age < World.dt * 0.5 { continue }
                 let sameTier = a.tier == b.tier && a.tier > 0
-                let bubble = (a.isBubble) != (b.isBubble)
+                // A bubble cannot upgrade a king (tier 12): it just rests on it.
+                let bubble = (a.isBubble) != (b.isBubble) && max(a.tier, b.tier) < Tier.count
                 guard sameTier || bubble else { continue }
                 let dx = b.pos.x - a.pos.x, dy = b.pos.y - a.pos.y
                 let rs = a.radius + b.radius + 1.0

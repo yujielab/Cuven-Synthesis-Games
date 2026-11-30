@@ -67,6 +67,9 @@ async function handleShotUpload(request: Request, env: Env, name: string): Promi
 const PROTOCOL_VERSION = 1;
 const ROOM_IDLE_MS = 2 * 60 * 60 * 1000; // a room code is free again after 2h idle
 const FORFEIT_MS = 60 * 1000; // disconnected this long during a match = forfeit
+// No hero/drop/result from the seat that owes the next move for this long = forfeit
+// (an app suspended without closing its socket, or a half-open connection).
+const MOVE_IDLE_MS = 90 * 1000;
 const MAX_MESSAGE = 256 * 1024;
 
 function json(data: unknown, status = 200): Response {
@@ -152,6 +155,10 @@ interface RoomState {
   pendingDrop: PendingDrop | null;
   heroCalled: { seat: number; ply: number } | null;
   finished: boolean;
+  /** Seat that lost by forfeit (resent after the sync on a reconnect); null otherwise. */
+  forfeitLoser?: number | null;
+  /** Last accepted hero / drop / result of the running match. */
+  lastMoveAt?: number;
   rematch: boolean[];
   lastFirstSeat: number;
 }
@@ -304,8 +311,12 @@ export class Room extends DurableObject<Env> {
     s.pendingDrop = null;
     s.heroCalled = null;
     s.finished = false;
+    s.forfeitLoser = null;
+    s.lastMoveAt = Date.now();
     s.rematch = [false, false];
     this.broadcast({ type: "start", setup: s.setup, matchId: s.matchId });
+    // Checks for a stalled player every 10 s while the match runs (see alarm()).
+    void this.ctx.storage.setAlarm(Date.now() + 10_000);
   }
 
   private matchRunning(s: RoomState): boolean {
@@ -331,7 +342,8 @@ export class Room extends DurableObject<Env> {
 
     if (msg.type === "hello") {
       const version = Number(msg.version ?? 0);
-      const name = String(msg.name ?? "玩家").slice(0, 16) || "玩家";
+      // Cut by code point, never through a surrogate pair (a lone surrogate breaks the clients' JSON decoding).
+      const name = Array.from(String(msg.name ?? "玩家")).slice(0, 16).join("") || "玩家";
       const set = ["A", "B", "C"].includes(String(msg.set)) ? String(msg.set) : "A";
       // Reconnect with a seat token.
       let mySeat = s.seats.findIndex((x) => x !== null && msg.token && x.token === msg.token);
@@ -347,6 +359,9 @@ export class Room extends DurableObject<Env> {
           return ws.close(4002, "version mismatch");
         }
         s.seats[mySeat] = { name, set, token: crypto.randomUUID(), connected: true, version, disconnectedAt: null };
+        // A newcomer never inherits someone else's finished match: a fresh one starts once both are here.
+        // (A match never runs while a seat is free, so this only clears a finished one.)
+        if (!this.matchRunning(s)) s.setup = null;
       } else {
         // Drop any older socket of the same seat.
         for (const old of this.socketsFor(mySeat)) if (old !== ws) old.close(4003, "replaced");
@@ -365,6 +380,8 @@ export class Room extends DurableObject<Env> {
       this.toSeat(1 - mySeat, { type: "peer", seat: mySeat, connected: true });
       if (s.setup) {
         this.send(ws, this.syncMessage(s));
+        // The stored snapshot predates a forfeit: tell a returning player how the match ended.
+        if (s.finished && s.forfeitLoser != null) this.send(ws, { type: "forfeit", loser: s.forfeitLoser });
       } else if (s.seats.every((x) => x && x.connected)) {
         this.startMatch(s);
       }
@@ -389,6 +406,7 @@ export class Room extends DurableObject<Env> {
           return this.send(ws, { type: "error", code: "bad_turn", message: "" });
         }
         s.heroCalled = { seat, ply: msg.ply };
+        s.lastMoveAt = Date.now();
         this.toSeat(other, { type: "hero", seat, ply: msg.ply });
         await this.save();
         return;
@@ -398,6 +416,7 @@ export class Room extends DurableObject<Env> {
           return this.send(ws, { type: "error", code: "bad_turn", message: "" });
         }
         s.pendingDrop = { seat, ply: msg.ply, x: Number(msg.x), useNext: !!msg.useNext };
+        s.lastMoveAt = Date.now();
         this.toSeat(other, { type: "drop", seat, ply: msg.ply, x: Number(msg.x), useNext: !!msg.useNext });
         await this.save();
         return;
@@ -413,6 +432,7 @@ export class Room extends DurableObject<Env> {
         s.finished = !!msg.snapshot.finished;
         s.pendingDrop = null;
         s.heroCalled = null;
+        s.lastMoveAt = Date.now();
         this.toSeat(other, { type: "result", seat, ply: msg.ply, snapshot: msg.snapshot });
         await this.save();
         return;
@@ -433,6 +453,7 @@ export class Room extends DurableObject<Env> {
       case "leave":
         if (this.matchRunning(s)) {
           s.finished = true;
+          s.forfeitLoser = seat;
           this.broadcast({ type: "forfeit", loser: seat });
         }
         s.seats[seat] = null;
@@ -486,9 +507,17 @@ export class Room extends DurableObject<Env> {
         const info = s.seats[seat];
         if (info && !info.connected && info.disconnectedAt && now - info.disconnectedAt >= FORFEIT_MS) {
           s.finished = true;
+          s.forfeitLoser = seat;
           this.broadcast({ type: "forfeit", loser: seat });
           break;
         }
+      }
+      // Still "connected" but has not moved for a long time: 中途离开判负.
+      if (this.matchRunning(s) && now - (s.lastMoveAt ?? now) >= MOVE_IDLE_MS) {
+        const loser = s.pendingDrop ? s.pendingDrop.seat : s.currentSeat;
+        s.finished = true;
+        s.forfeitLoser = loser;
+        this.broadcast({ type: "forfeit", loser });
       }
       if (this.matchRunning(s)) await this.ctx.storage.setAlarm(now + 10_000);
       await this.save();

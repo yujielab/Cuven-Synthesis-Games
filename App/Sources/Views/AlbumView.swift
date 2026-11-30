@@ -79,7 +79,8 @@ struct AlbumView: View {
         let p = app.profile
         let rows: [(String, String)] = [
             ("段位", Rank.title(xp: p.xp)),
-            ("单人最高（A / B / C）", "\(p.soloBest["A"] ?? 0) / \(p.soloBest["B"] ?? 0) / \(p.soloBest["C"] ?? 0)"),
+            ("单人最高（\(Theme.setEmoji("A")) / \(Theme.setEmoji("B")) / \(Theme.setEmoji("C"))）",
+             "\(p.soloBest["A"] ?? 0) / \(p.soloBest["B"] ?? 0) / \(p.soloBest["C"] ?? 0)"),
             ("人机对战", "\(p.versusWins) 胜 \(p.versusLosses) 负"),
             ("联机对战", "\(p.onlineWins) 胜 \(p.onlineLosses) 负"),
             ("最长连锁", "\(p.bestChain) 连"),
@@ -141,8 +142,14 @@ struct AlbumDetail: View {
                     .multilineTextAlignment(.center)
                 }
                 HStack(spacing: 24) {
-                    VStack { Text("\(app.profile.madeCount(info))").font(.title2.bold()); Text("合成次数").font(.caption) }
-                    VStack { Text("\(app.profile.trophyCount(info))").font(.title2.bold()); Text("抢到次数").font(.caption) }
+                    VStack {
+                        Text("\(app.profile.madeCount(info))").font(.system(size: 22, weight: .bold, design: .rounded))
+                        Text("合成次数").font(.system(size: 12, weight: .semibold, design: .rounded))
+                    }
+                    VStack {
+                        Text("\(app.profile.trophyCount(info))").font(.system(size: 22, weight: .bold, design: .rounded))
+                        Text("抢到次数").font(.system(size: 12, weight: .semibold, design: .rounded))
+                    }
                 }
                 .padding(.top, 4)
                 if unlocked && ARQuickLook.canShow(info) {

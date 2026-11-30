@@ -8,8 +8,13 @@ enum Feedback {
         switch e {
         case .merged(let m):
             SoundEngine.shared.merge(chain: m.chain, set: ownerSets[min(m.owner, ownerSets.count - 1)])
-            Haptics.shared.merge(chain: m.chain)
-            if m.captured { SoundEngine.shared.capture(); Haptics.shared.capture() }
+            // One haptic per merge: both share a throttle, so the capture tap would be dropped.
+            if m.captured {
+                SoundEngine.shared.capture()
+                Haptics.shared.capture()
+            } else {
+                Haptics.shared.merge(chain: m.chain)
+            }
         case .graduated:
             SoundEngine.shared.crown()
             Haptics.shared.success()

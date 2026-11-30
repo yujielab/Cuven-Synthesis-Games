@@ -32,12 +32,13 @@ struct OnlineGameView: View {
             PlayfulBackground()
             if let c = controller {
                 VersusBoard(controller: c)
-                if let room = app.room, room.status != .connected, !c.finished {
+                if let room = app.room, !c.finished, let text = bannerText(room) {
                     VStack {
-                        Label(statusText(room.status), systemImage: "wifi.exclamationmark")
+                        Label(text, systemImage: "wifi.exclamationmark")
                             .font(.system(size: 14, weight: .bold, design: .rounded))
                             .padding(.horizontal, 14).padding(.vertical, 8)
                             .glassEffect(.regular, in: .capsule)
+                            .onTapGesture { if case .failed = room.status { room.resync() } }
                             .padding(.top, 60)
                         Spacer()
                     }
@@ -55,10 +56,16 @@ struct OnlineGameView: View {
         }
     }
 
+    /// Own connection problems first; otherwise say when the opponent is offline (up to the 60 s forfeit).
+    private func bannerText(_ room: RoomClient) -> String? {
+        if room.status != .connected { return statusText(room.status) }
+        return room.peerConnected ? nil : "对手掉线了，等待重连（最多 60 秒）…"
+    }
+
     private func statusText(_ s: RoomClient.Status) -> String {
         switch s {
         case .reconnecting(let n): "网络不稳，正在重连（\(n)）…"
-        case .failed(let m): m
+        case .failed(let m): "\(m)，点这里重试"
         case .connecting: "连接中…"
         default: "连接中断"
         }
@@ -112,7 +119,7 @@ struct VersusBoard: View {
                 .allowsHitTesting(false)
             }
             if !app.profile.seenVersusCoach && c.isMyTurn {
-                CoachMark(text: "轮到你啦：拖动瞄准、松手投放\n点下方的小角色可以换一只投")
+                JarCoachMark(text: "轮到你啦：拖动瞄准、松手投放\n点「点我交换」可以换一只投")
             }
             if c.finished { resultOverlay }
             if showPause { pauseOverlay }
@@ -212,7 +219,8 @@ struct VersusBoard: View {
         } else if mine {
             text = "你的回合 · \(Int(ceil(c.timeLeft))) 秒"
         } else {
-            text = c.opponentThinking || c.aiLevel != nil ? "对手思考中…" : "对手的回合 · \(Int(ceil(c.timeLeft))) 秒"
+            text = c.opponentThinking || c.aiLevel != nil ? "对手思考中…"
+                : (c.timeLeft > 0 ? "对手的回合 · \(Int(ceil(c.timeLeft))) 秒" : "等待对手操作…")
         }
         return HStack(spacing: 8) {
             Circle().fill(Theme.seatSwiftUI(mine ? 0 : 1)).frame(width: 9, height: 9)
@@ -234,8 +242,12 @@ struct VersusBoard: View {
         let won = c.winner == me
         let draw = c.winner == nil
         let headline = c.forfeitLoser != nil ? (won ? "对手离开，你赢了" : "你离开了对局") : (draw ? "平局!" : (won ? "胜利!" : "惜败"))
+        // The opponent left the room (返回 or a forfeit by leaving): no rematch can start.
+        let roster = app.room?.players ?? []
+        let opponentGone = c.isOnline && !roster.isEmpty && !roster.contains(where: { $0.seat == opp })
         let rematchText: String = {
             guard c.isOnline else { return "再来一局" }
+            if opponentGone { return "对手已离开" }
             return c.rematchVotes.contains(me) ? "等待对手…" : (c.rematchVotes.contains(opp) ? "对手想再来一局!" : "再来一局")
         }()
         return ZStack {
@@ -246,7 +258,7 @@ struct VersusBoard: View {
                                ("最长连锁", "\(c.bestChain[me]) 连"),
                                ("主角登场", "\(c.heroes[me]) 次")],
                        report: c.report, hero: won ? Catalog.shared.crown(of: c.sets[me]) : nil,
-                       primary: (rematchText, { c.rematch() }),
+                       primary: (rematchText, { if !opponentGone { c.rematch() } }),
                        secondary: ("返回", { leave() }),
                        buttonTint: won ? Theme.seatSwiftUI(0) : Theme.accent)
         }
@@ -258,9 +270,9 @@ struct VersusBoard: View {
             VStack(spacing: 14) {
                 Text(c.isOnline ? "菜单" : "暂停").font(.system(size: 30, weight: .black, design: .rounded))
                 if c.isOnline { Text("联机对战不会暂停哦").font(.system(size: 13, weight: .medium, design: .rounded)).opacity(0.7) }
-                Button("继续") { showPause = false; c.paused = false }
+                Button { showPause = false; c.paused = false } label: { Text("继续").frame(minWidth: 168) }
                     .buttonStyle(.glassProminent).controlSize(.large)
-                Button(c.isOnline ? "认输并离开" : "返回菜单") { leave() }
+                Button { leave() } label: { Text(c.isOnline ? "认输并离开" : "返回菜单").frame(minWidth: 168) }
                     .buttonStyle(.glass).controlSize(.large)
             }
             .foregroundStyle(Theme.ink)
@@ -341,7 +353,8 @@ private struct VersusControlBar: View {
             }
             .foregroundStyle(Theme.ink)
             .padding(.horizontal, 12).padding(.vertical, 8)
-            .glassEffect(full ? .regular.tint(Color(hex: 0xFFD23F).opacity(0.55)).interactive() : .regular, in: .capsule)
+            .glassEffect(full ? .regular.tint(Color(hex: 0xFFD23F).opacity(0.55)).interactive() : .regular,
+                         in: .rect(cornerRadius: 20))
             .scaleEffect(full && c.canCallHero ? 1.06 : 1)
             .animation(full ? .easeInOut(duration: 0.55).repeatForever() : .default, value: full && c.canCallHero)
         }
@@ -354,7 +367,9 @@ private struct VersusControlBar: View {
         let emotes = VersusController.emotes
         return HStack(spacing: 8) {
             ForEach(Array(emotes.enumerated()), id: \.offset) { i, e in
-                Button(e) { c.sendEmote(i); showEmotes = false }.font(.system(size: 28))
+                Button { c.sendEmote(i); showEmotes = false } label: {
+                    Text(e).font(.system(size: 28)).frame(width: 44, height: 44).contentShape(Rectangle())
+                }
             }
         }
         .padding(10)

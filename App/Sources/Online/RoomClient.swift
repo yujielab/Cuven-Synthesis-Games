@@ -20,6 +20,10 @@ final class RoomClient {
     private(set) var lastStart: (setup: MatchSetup, matchId: Int)?
     private(set) var peerConnected = true
     private(set) var latencyMs: Int?
+    /// The sync (and a forfeit that followed it) received when rejoining a match from the lobby;
+    /// the online game screen adopts them when it opens.
+    @ObservationIgnored private(set) var rejoinSync: ServerMessage?
+    @ObservationIgnored private(set) var rejoinForfeit: ServerMessage?
 
     /// The current screen's handler for server messages.
     @ObservationIgnored var onMessage: ((ServerMessage) -> Void)?
@@ -32,6 +36,8 @@ final class RoomClient {
     @ObservationIgnored private var pingTask: Task<Void, Never>?
     @ObservationIgnored private var leaving = false
     @ObservationIgnored private var attempts = 0
+    /// Last time anything arrived from the server (pongs included).
+    @ObservationIgnored private var lastHeard = Date()
 
     init(baseURL: String) {
         self.baseURL = URL(string: baseURL) ?? URL(string: "https://merge-party.cuven-team.workers.dev")!
@@ -89,6 +95,7 @@ final class RoomClient {
         task = t
         t.resume()
         let token = UserDefaults.standard.string(forKey: tokenKey)
+        lastHeard = Date()
         send(.hello(name: name, set: set, token: token, version: protocolVersion))
         receive(gen)
         startPing(gen)
@@ -107,6 +114,7 @@ final class RoomClient {
                 do {
                     let message = try await task.receive()
                     guard let self, gen == self.generation else { return }
+                    self.lastHeard = Date()
                     let data: Data
                     switch message {
                     case .string(let s): data = Data(s.utf8)
@@ -129,6 +137,12 @@ final class RoomClient {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(10))
                 guard let self, gen == self.generation else { return }
+                if Date().timeIntervalSince(self.lastHeard) > 25 {
+                    // Two pings without a pong: the socket is silently dead. Cancelling makes
+                    // receive() throw, which reconnects through connectionLost().
+                    self.task?.cancel(with: .goingAway, reason: nil)
+                    return
+                }
                 self.send(.ping(t: Date().timeIntervalSince1970 * 1000))
             }
         }
@@ -143,9 +157,19 @@ final class RoomClient {
             attempts = 0
         case let .lobby(players):
             self.players = players
+            if let seat, let other = players.first(where: { $0.seat != seat }) { peerConnected = other.connected }
         case let .start(setup, matchId):
             lastStart = (setup, matchId)
+            rejoinSync = nil
+            rejoinForfeit = nil
             peerConnected = true
+        case let .sync(setup?, matchId, _, _, _, _):
+            // A token rejoin of a running or finished match.
+            lastStart = (setup, matchId)
+            rejoinSync = m
+            rejoinForfeit = nil
+        case .forfeit:
+            rejoinForfeit = m
         case let .peer(_, connected):
             peerConnected = connected
         case let .pong(t):
@@ -162,10 +186,12 @@ final class RoomClient {
     }
 
     private func connectionLost() {
-        guard !leaving else { status = .idle; return }
+        // room_full / version_mismatch stay visible as .failed after the server closes the socket.
         if case .failed = status { return }
+        guard !leaving else { status = .idle; return }
         attempts += 1
-        if attempts > 12 {
+        // About 90 s of retries: longer than the server's 60 s forfeit window.
+        if attempts > 20 {
             status = .failed("网络连接中断")
             return
         }
@@ -183,6 +209,8 @@ final class RoomClient {
     func resync() {
         guard code != nil, !leaving else { return }
         attempts = 0
+        // After the retries ran out, this attempt must be able to retry again.
+        if case .failed = status { status = .connecting }
         open()
     }
 
@@ -191,6 +219,7 @@ final class RoomClient {
         guard code != nil, !leaving else { return }
         if case .connected = status { send(.ping(t: Date().timeIntervalSince1970 * 1000)); return }
         attempts = 0
+        if case .failed = status { status = .connecting }
         open()
     }
 

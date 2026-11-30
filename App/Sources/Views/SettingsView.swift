@@ -17,9 +17,12 @@ struct SettingsView: View {
     var body: some View {
         Form {
             Section("玩家") {
-                TextField("昵称", text: $nickname)
-                    .onSubmit { save() }
-                    .submitLabel(.done)
+                LabeledContent("昵称") {
+                    TextField("昵称", text: $nickname)
+                        .multilineTextAlignment(.trailing)
+                        .onSubmit { save() }
+                        .submitLabel(.done)
+                }
                 LabeledContent("段位", value: Rank.title(xp: app.profile.xp))
                 LabeledContent("经验", value: "\(app.profile.xp)")
             }

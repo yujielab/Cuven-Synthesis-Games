@@ -115,6 +115,9 @@ public struct Match: Sendable {
     /// Hero meter per seat (0...heroMax) and how many times each seat called its hero.
     public private(set) var heroMeter: [Int] = [0, 0]
     public private(set) var heroUsed: [Int] = [0, 0]
+    /// The hero's 拍立得 was just called: the drop after the hero is a regular turn, and the
+    /// bonus drop comes right after it.
+    private var heroBonus = false
     private var simTime: Double = 0
     private var overflowPasses = 0
     private var accumulator: Double = 0
@@ -160,7 +163,8 @@ public struct Match: Sendable {
         world.resetChain()
         let id = world.spawn(tier: tier, owner: seat, at: Vec2(cx, world.config.spawnY), velocity: Vec2(0, -60))
         isBonusDrop = bonusPending
-        bonusPending = false
+        bonusPending = heroBonus
+        heroBonus = false
         if !isBonusDrop { regularTurns[seat] += 1 }
         phase = .simulating
         simTime = 0
@@ -287,6 +291,11 @@ public struct Match: Sendable {
         let skill = heroSkill(seat: seat)
         let ev = world.triggerHeroSkill(skill, owner: seat)
         account(.skill(ev))
+        if ev.bonusDrop {
+            // Not this (normal) drop: the extra one follows it.
+            bonusPending = false
+            heroBonus = true
+        }
         phase = .heroing
         simTime = 0
         overflowPasses = 0
@@ -307,7 +316,11 @@ public struct Match: Sendable {
     private mutating func endTurn() -> [MatchEvent] {
         ply += 1
         let bonus = bonusPending
-        if !bonus { currentSeat = Seat.other(currentSeat) }
+        if !bonus {
+            // Never hand the turn to a seat that has used all its turns while this one still has some.
+            let other = Seat.other(currentSeat)
+            if regularTurns[other] < setup.turnsEach || regularTurns[currentSeat] >= setup.turnsEach { currentSeat = other }
+        }
         let done = regularTurns[0] >= setup.turnsEach && regularTurns[1] >= setup.turnsEach && !bonus
         settleBodies()
         if done {
@@ -350,6 +363,7 @@ public struct Match: Sendable {
         banks = s.banks
         bags = s.bags
         bonusPending = s.bonusPending
+        heroBonus = false
         heroMeter = s.heroMeter
         heroUsed = s.heroUsed
         world.replaceBodies(s.bodies, nextId: s.nextId)

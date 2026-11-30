@@ -60,7 +60,9 @@ struct Profile: Codable {
 
     func madeCount(_ c: CharacterInfo) -> Int { made[String(c.id)] ?? 0 }
     func trophyCount(_ c: CharacterInfo) -> Int { trophies[String(c.id)] ?? 0 }
-    func isUnlocked(_ c: CharacterInfo) -> Bool { madeCount(c) > 0 || trophyCount(c) > 0 }
+    /// Tier 1 is never made by merging (merges and bubbles start at tier 2), and it is the piece
+    /// every player drops from the first game: it counts as collected from the start.
+    func isUnlocked(_ c: CharacterInfo) -> Bool { c.tier == 1 || madeCount(c) > 0 || trophyCount(c) > 0 }
 }
 
 struct Settings: Codable {
@@ -73,7 +75,8 @@ struct Settings: Codable {
         music = (try? c.decode(Bool.self, forKey: .music)) ?? true
         gentle = (try? c.decode(Bool.self, forKey: .gentle)) ?? false
         tierNumbers = (try? c.decode(Bool.self, forKey: .tierNumbers)) ?? false
-        serverURL = (try? c.decode(String.self, forKey: .serverURL)) ?? "https://merge-party.cuven-team.workers.dev"
+        // serverURL is not a player setting: it always comes from this build, so a later
+        // version can move the server without saved settings pinning players to the old one.
     }
 
     var sound: Bool = true
@@ -103,9 +106,15 @@ enum Daily {
         return h
     }
 
-    /// The day's character set rotates A → B → C.
+    /// The day's character set rotates A → B → C (by day number, in China time like dayKey).
     static func set(_ day: String = dayKey()) -> String {
-        ["A", "B", "C"][Int(seed(day) % 3)]
+        let f = DateFormatter()
+        f.calendar = Calendar(identifier: .gregorian)
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TimeZone(identifier: "Asia/Shanghai")
+        f.dateFormat = "yyyy-MM-dd"
+        let days = Int(((f.date(from: day)?.timeIntervalSince1970 ?? 0) / 86_400).rounded(.down))
+        return ["A", "B", "C"][((days % 3) + 3) % 3]
     }
 }
 
@@ -172,6 +181,8 @@ final class AppModel {
         if profile.nickname.isEmpty {
             let names = ["小可爱", "除草新人", "讨伐预备", "睡衣队员", "点心学徒", "罐子大师"]
             profile.nickname = names[Int.random(in: 0..<names.count)] + String(Int.random(in: 10...99))
+            // Keep it: friends should see the same name next launch.
+            saveProfile()
         }
         SoundEngine.shared.enabled = settings.sound
         SoundEngine.shared.musicEnabled = settings.music

@@ -37,6 +37,8 @@ targets:
       properties:
         UILaunchScreen:
           UIColorName: LaunchBackground
+        # The whole UI is drawn on a fixed cream palette; system colours must not switch to Dark Mode.
+        UIUserInterfaceStyle: Light
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.cuven.mergeparty

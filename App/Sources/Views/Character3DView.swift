@@ -7,7 +7,8 @@ import UIKit
 /// One or more 3D figures (SceneKit) on a transparent background. Nothing is drawn under or
 /// around the figures: no ring, disc or plate.
 ///
-/// - Single figure: centred and fitted with a small margin; a slow idle turntable when `autoSpin`.
+/// - Single figure: centred and fitted with a small margin; when `autoSpin`, a slow idle turntable
+///   (sculpted figures) or a gentle sway around the front (figures rebuilt from the pictures).
 /// - Lineup (2–3 figures): side by side, the middle one 1.25× larger, all fitted together; a gentle
 ///   staggered bob and sway when `autoSpin`. Neighbours are spaced by their turning radius, so they
 ///   never touch or overlap, even while they turn or hop.
@@ -263,6 +264,15 @@ private final class FigureStage: NSObject, UIGestureRecognizerDelegate {
     private var lastTick: CFTimeInterval = 0
 
     private var isLineup: Bool { characters.count > 1 }
+    /// The sculpted figures supplied with the game look good from every side; the figures rebuilt
+    /// from the pictures look best from the front, so alone they sway around it instead of a full
+    /// turntable (a drag still turns them all the way round).
+    static let sculpted: Set<Int> = [1, 2, 3, 4, 5, 6, 7, 8, 10]
+    private var prefersSway: Bool {
+        !isLineup && characters.allSatisfy { (info: CharacterInfo) -> Bool in !FigureStage.sculpted.contains(info.id) }
+    }
+    private var swayClock: Double = 0
+    private var swayCentre: Double = .nan
     /// Idle motion runs only when asked for and when the player has not turned on Reduce Motion.
     private var idleMotion: Bool { autoSpin && !UIAccessibility.isReduceMotionEnabled }
 
@@ -558,6 +568,16 @@ private final class FigureStage: NSObject, UIGestureRecognizerDelegate {
                 let front: Double = (angle / (2 * Double.pi)).rounded() * 2 * Double.pi
                 let remaining: Double = front - angle
                 angle = abs(remaining) < 0.0005 ? front : angle + remaining * min(1, dt * 2.2)
+            } else if prefersSway {
+                // Single rebuilt figure: ease to the nearest front, then sway gently around it.
+                if swayCentre.isNaN {
+                    swayCentre = (angle / (2 * Double.pi)).rounded() * 2 * Double.pi
+                    swayClock = 0
+                }
+                swayClock += dt
+                let amplitude: Double = 0.55 * min(1, swayClock / 1.5)
+                let target: Double = swayCentre + amplitude * sin(swayClock * 0.8)
+                angle += (target - angle) * min(1, dt * 2.5)
             } else {
                 // Single: slow turntable, easing up to speed.
                 turntableNow += (FigureStage.turntableSpeed - turntableNow) * min(1, dt * 1.5)
@@ -646,6 +666,7 @@ private final class FigureStage: NSObject, UIGestureRecognizerDelegate {
             dragging = true
             velocity = 0
             turntableNow = 0
+            swayCentre = .nan
             angle = angle.truncatingRemainder(dividingBy: 2 * Double.pi)
             angle += Double(x) * perPoint
             lastPanX = x

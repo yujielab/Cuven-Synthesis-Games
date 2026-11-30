@@ -20,15 +20,16 @@ struct OnlineLobbyView: View {
                 VStack(spacing: 16) {
                     Text("联机对战").font(.system(size: 30, weight: .black, design: .rounded)).foregroundStyle(Theme.ink)
                     CharacterBadge(info: Catalog.shared.crown(of: app.profile.lastSet), size: mode == .joining ? 64 : 90)
+                    // Above the keypad and buttons, so it is never below the fold on short screens.
+                    if let error {
+                        Text(error).font(.system(size: 14, weight: .bold, design: .rounded)).foregroundStyle(.red)
+                            .multilineTextAlignment(.center)
+                    }
                     switch mode {
                     case .choose: chooser
                     case .hosting: hosting
                     case .joining: joining
                     case .waitingJoin: waitingJoin
-                    }
-                    if let error {
-                        Text(error).font(.system(size: 14, weight: .bold, design: .rounded)).foregroundStyle(.red)
-                            .multilineTextAlignment(.center)
                     }
                 }
                 .padding(.horizontal, 24).padding(.vertical, 16)
@@ -72,9 +73,9 @@ struct OnlineLobbyView: View {
                 Label("发给好友", systemImage: "square.and.arrow.up")
                     .font(.system(size: 16, weight: .bold, design: .rounded))
             }
-            .buttonStyle(.glass)
+            .buttonStyle(.glass).controlSize(.large)
             lobbyStatus
-            Button("取消") { cancel() }.buttonStyle(.glass)
+            Button("取消") { cancel() }.buttonStyle(.glass).controlSize(.large)
         }
     }
 
@@ -93,9 +94,10 @@ struct OnlineLobbyView: View {
             .foregroundStyle(Theme.ink)
             keypad
             HStack(spacing: 12) {
-                Button("返回") { mode = .choose; code = ""; error = nil; canRetry = false }.buttonStyle(.glass)
+                Button("返回") { mode = .choose; code = ""; error = nil; canRetry = false }
+                    .buttonStyle(.glass).controlSize(.large)
                 if canRetry && code.count == 4 {
-                    Button("重试") { Task { await join() } }.buttonStyle(.glassProminent).disabled(busy)
+                    Button("重试") { Task { await join() } }.buttonStyle(.glassProminent).controlSize(.large).disabled(busy)
                 }
             }
         }
@@ -130,12 +132,20 @@ struct OnlineLobbyView: View {
         VStack(spacing: 12) {
             Text("房间 \(code)").font(.system(size: 22, weight: .heavy, design: .rounded)).foregroundStyle(Theme.ink)
             lobbyStatus
-            Button("取消") { cancel() }.buttonStyle(.glass)
+            Button("取消") { cancel() }.buttonStyle(.glass).controlSize(.large)
         }
     }
 
     private var lobbyStatus: some View {
         let players = app.room?.players ?? []
+        let failure: String? = {
+            if case .failed(let m)? = app.room?.status { return m }
+            return nil
+        }()
+        let reconnecting: Bool = {
+            if case .reconnecting? = app.room?.status { return true }
+            return false
+        }()
         return VStack(spacing: 8) {
             ForEach(players, id: \.seat) { p in
                 HStack {
@@ -147,10 +157,17 @@ struct OnlineLobbyView: View {
                 }
                 .foregroundStyle(Theme.ink)
             }
-            if players.count < 2 {
+            if let failure {
+                // room_full / version_mismatch already show their message as `error`.
+                if error == nil {
+                    Text(failure).font(.system(size: 14, weight: .bold, design: .rounded)).foregroundStyle(.red)
+                        .multilineTextAlignment(.center)
+                }
+            } else if players.count < 2 {
                 HStack(spacing: 8) {
                     ProgressView()
-                    Text("等待另一位玩家…").font(.system(size: 14, weight: .semibold, design: .rounded)).foregroundStyle(Theme.ink.opacity(0.7))
+                    Text(reconnecting ? "网络不稳，正在重连…" : "等待另一位玩家…")
+                        .font(.system(size: 14, weight: .semibold, design: .rounded)).foregroundStyle(Theme.ink.opacity(0.7))
                 }
             }
         }
@@ -164,8 +181,16 @@ struct OnlineLobbyView: View {
     private func makeClient() -> RoomClient {
         let c = RoomClient(baseURL: app.settings.serverURL)
         c.onMessage = { m in
-            if case .start = m { app.open(.online(code: code, set: app.profile.lastSet)) }
-            if case .error(_, let message) = m, !message.isEmpty { error = message }
+            let route = Route.online(code: code, set: app.profile.lastSet)
+            switch m {
+            case .start, .sync(_?, _, _, _, _, _):
+                // A sync with a match means this seat rejoined a running (or finished) match.
+                if app.path.last != route { app.open(route) }
+            case let .error(_, message) where !message.isEmpty:
+                error = message
+            default:
+                break
+            }
         }
         app.room = c
         return c
@@ -177,10 +202,14 @@ struct OnlineLobbyView: View {
         defer { busy = false }
         let c = makeClient()
         do {
-            code = try await c.createRoom()
+            let newCode = try await c.createRoom()
+            // The player went back meanwhile: do not join a room nobody is waiting in.
+            guard app.room === c else { return }
+            code = newCode
             mode = .hosting
             c.connect(code: code, name: app.nickname, set: app.profile.lastSet)
         } catch {
+            guard app.room === c else { return }
             self.error = "创建房间失败，请检查网络后重试"
             mode = .choose
             app.room = nil
@@ -191,8 +220,14 @@ struct OnlineLobbyView: View {
         busy = true
         error = nil
         defer { busy = false }
+        let requested = code
         let c = makeClient()
-        let info = await c.checkRoom(code)
+        let info = await c.checkRoom(requested)
+        // The player went back (or cleared the code) while the check ran: never connect a ghost seat.
+        guard app.room === c, mode == .joining, code == requested else {
+            if app.room === c { app.room = nil }
+            return
+        }
         guard info.reachable else {
             error = "连不上服务器，请检查网络后重试"
             canRetry = true

@@ -12,7 +12,7 @@ struct TutorialView: View {
             VStack(spacing: 10) {
                 TabView(selection: $page) {
                     TutorialPage(title: "一样的就能合成",
-                                 text: "拖动瞄准，松手投放。两只一样的角色碰到一起，就合成下一级。连续合成会越来越响！",
+                                 text: "拖动瞄准，松手投放。两只一样的角色碰到一起，就合成下一级。彩虹泡泡碰到谁，谁就升一级（对战里还会归你）。连续合成会越来越响！",
                                  demo: AnyView(MergeDemo())).tag(0)
                     TutorialPage(title: "对战：轮流投放",
                                  text: "两人往同一个罐子里轮流投。你的当前和下一只都看得见，点一下就能交换，二选一投下去。",
@@ -25,6 +25,8 @@ struct TutorialView: View {
                                  demo: AnyView(HeroDemo())).tag(3)
                 }
                 .tabViewStyle(.page(indexDisplayMode: .always))
+                // The default white dots vanish on the cream background: put them on a dark pill.
+                .indexViewStyle(.page(backgroundDisplayMode: .always))
                 Button {
                     SoundEngine.shared.tap()
                     if page < 3 { withAnimation { page += 1 } } else { onDone() }
@@ -44,11 +46,14 @@ private struct TutorialPage: View {
     let title: String
     let text: String
     let demo: AnyView
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
 
     var body: some View {
-        VStack(spacing: 18) {
+        // iPhone landscape: the sheet is only ~360 pt tall, so shrink the demo to keep the text visible.
+        let short = verticalSizeClass == .compact
+        VStack(spacing: short ? 10 : 18) {
             Spacer()
-            demo.frame(height: 220)
+            demo.scaleEffect(short ? 0.6 : 1).frame(height: short ? 132 : 220)
             Text(title).font(.system(size: 28, weight: .black, design: .rounded)).foregroundStyle(Theme.ink)
             Text(text).font(.system(size: 16, weight: .medium, design: .rounded)).foregroundStyle(Theme.ink.opacity(0.8))
                 .multilineTextAlignment(.center).padding(.horizontal, 30)
@@ -68,7 +73,8 @@ private struct MergeDemo: View {
                     CharacterBadge(info: Catalog.shared.character(set: "A", tier: 1), size: 70).offset(x: -x)
                     CharacterBadge(info: Catalog.shared.character(set: "A", tier: 1), size: 70).offset(x: x)
                 } else {
-                    let s = phase < 0.6 ? 0.7 + (phase - 0.5) * 5 : 1.0
+                    // Pops to 1.2, then eases back to 1 (no one-frame snap).
+                    let s = phase < 0.6 ? 0.7 + (phase - 0.5) * 5 : max(1.0, 1.2 - (phase - 0.6) * 4)
                     CharacterBadge(info: Catalog.shared.character(set: "A", tier: 2), size: 92).scaleEffect(s)
                     Text("1 级 + 1 级 = 2 级!").font(.system(size: 20, weight: .black, design: .rounded))
                         .foregroundStyle(Theme.tierSwiftUI(2)).offset(y: -80)
@@ -88,13 +94,13 @@ private struct TurnDemo: View {
                 VStack {
                     Circle().fill(Theme.seatSwiftUI(0).opacity(0.55))
                         .frame(width: 70, height: 70).scaleEffect(blueTurn ? 1.15 : 0.9)
-                    Text("你").font(.headline)
+                    Text("你").font(.system(size: 17, weight: .heavy, design: .rounded))
                 }
                 Image(systemName: "arrow.left.arrow.right").font(.title)
                 VStack {
                     Circle().fill(Theme.seatSwiftUI(1).opacity(0.55))
                         .frame(width: 70, height: 70).scaleEffect(blueTurn ? 0.9 : 1.15)
-                    Text("对手").font(.headline)
+                    Text("对手").font(.system(size: 17, weight: .heavy, design: .rounded))
                 }
             }
             .foregroundStyle(Theme.ink)

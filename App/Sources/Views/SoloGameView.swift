@@ -30,7 +30,7 @@ struct SoloGameView: View {
                     .frame(maxWidth: 340)
                 }
                 if !app.profile.seenSoloCoach && c.drops == 0 && !c.isOver {
-                    CoachMark(text: "按住屏幕左右拖动瞄准\n松手就投下去，一样的会合成!")
+                    JarCoachMark(text: "按住屏幕左右拖动瞄准\n松手就投下去，一样的会合成!")
                 }
                 if c.isOver {
                     Color.black.opacity(0.25).ignoresSafeArea()
@@ -119,42 +119,16 @@ struct SoloGameView: View {
         .glassEffect(.regular, in: .rect(cornerRadius: 22))
     }
 
-    func heroButton(_ c: SoloController) -> some View {
-        let full = c.heroMeter >= SoloGame.heroMax
-        let crown = Catalog.shared.crown(of: set)
-        return Button {
-            c.callHero()
-        } label: {
-            HStack(spacing: 8) {
-                CharacterBadge(info: crown, size: 36)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(full ? "呼叫\(crown?.name ?? "主角")!" : "主角能量")
-                        .font(.system(size: 13, weight: .heavy, design: .rounded))
-                    MeterBar(value: Double(c.heroMeter) / Double(SoloGame.heroMax), color: Color(hex: 0xF5B700),
-                             height: 6, glowing: full)
-                        .frame(width: 90)
-                }
-            }
-            .foregroundStyle(Theme.ink)
-            .padding(.horizontal, 12).padding(.vertical, 8)
-            .glassEffect(full ? .regular.tint(Color(hex: 0xFFD23F).opacity(0.5)).interactive() : .regular, in: .capsule)
-            .scaleEffect(full ? 1.04 : 1)
-            .animation(full ? .easeInOut(duration: 0.6).repeatForever() : .default, value: full)
-        }
-        .buttonStyle(PressableStyle())
-        .disabled(!full)
-    }
-
     private func pauseOverlay(_ c: SoloController) -> some View {
         ZStack {
             Color.black.opacity(0.3).ignoresSafeArea()
             VStack(spacing: 14) {
                 Text("暂停").font(.system(size: 30, weight: .black, design: .rounded))
-                Button("继续") { showPause = false; c.paused = false }
+                Button { showPause = false; c.paused = false } label: { Text("继续").frame(minWidth: 168) }
                     .buttonStyle(.glassProminent).controlSize(.large)
-                Button("重新开始") { showPause = false; c.restart(); c.paused = false }
+                Button { showPause = false; c.restart(); c.paused = false } label: { Text("重新开始").frame(minWidth: 168) }
                     .buttonStyle(.glass).controlSize(.large)
-                Button("返回菜单") { dismiss() }
+                Button { dismiss() } label: { Text("返回菜单").frame(minWidth: 168) }
                     .buttonStyle(.glass).controlSize(.large)
             }
             .foregroundStyle(Theme.ink)
@@ -178,10 +152,13 @@ private struct SoloBottomBar: View {
         let crown = Catalog.shared.crown(of: set)
         let layout = vertical || stretch ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
         layout {
-            if c.danger > 0 {
+            // Beside the jar the column is centred: keep the hint's space so the column never jumps.
+            if c.danger > 0 || stretch {
                 Label("危险!", systemImage: "exclamationmark.triangle.fill")
                     .font(.system(size: 14, weight: .heavy, design: .rounded))
                     .foregroundStyle(.red)
+                    .opacity(c.danger > 0 ? 1 : 0)
+                    .accessibilityHidden(c.danger <= 0)
             }
             if !vertical && !stretch { Spacer() }
             Button { c.callHero() } label: {

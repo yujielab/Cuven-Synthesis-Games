@@ -102,7 +102,8 @@ struct MeterBar: View {
     }
 }
 
-/// Cream background with softly drifting tier-coloured dots.
+/// Cream background with softly drifting tier-coloured sparkles (four-point stars, never
+/// circles: nothing round may sit behind a character).
 struct PlayfulBackground: View {
     var body: some View {
         TimelineView(.animation(minimumInterval: 1 / 30)) { timeline in
@@ -118,7 +119,15 @@ struct PlayfulBackground: View {
                     let y = size.height - ((t * speed + seed * 200).truncatingRemainder(dividingBy: size.height + 80)) + 40
                     let r = 10 + Double(k % 4) * 7
                     let c = Theme.tierSwiftUI(k % 11 + 1).opacity(0.16)
-                    ctx.fill(Path(ellipseIn: CGRect(x: x - r, y: y - r, width: r * 2, height: r * 2)), with: .color(c))
+                    let centre = CGPoint(x: x, y: y)
+                    var p = Path()
+                    p.move(to: CGPoint(x: x, y: y - r))
+                    p.addQuadCurve(to: CGPoint(x: x + r, y: y), control: centre)
+                    p.addQuadCurve(to: CGPoint(x: x, y: y + r), control: centre)
+                    p.addQuadCurve(to: CGPoint(x: x - r, y: y), control: centre)
+                    p.addQuadCurve(to: CGPoint(x: x, y: y - r), control: centre)
+                    p.closeSubpath()
+                    ctx.fill(p, with: .color(c))
                 }
             }
         }
@@ -186,7 +195,7 @@ struct RoundIconButton: View {
             Image(systemName: icon)
                 .font(.system(size: 17, weight: .bold))
                 .foregroundStyle(Theme.ink)
-                .frame(width: 40, height: 40)
+                .frame(width: 44, height: 44)
                 .glassEffect(.regular.interactive(), in: .circle)
         }
         .buttonStyle(PressableStyle())
@@ -326,6 +335,22 @@ struct GameLayout<Top: View, Bottom: View, Side: View>: View {
                 }
                 .padding(.horizontal, 10)
             }
+    }
+}
+
+/// A CoachMark centred over the jar: over the jar's half in the wide layout (not on the
+/// Duo inner screen's fold), over the whole game area otherwise. Matches GameLayout's split.
+struct JarCoachMark: View {
+    let text: String
+
+    var body: some View {
+        GeometryReader { geo in
+            let wide = geo.size.width > geo.size.height * 1.15
+            CoachMark(text: text)
+                .frame(width: wide ? geo.size.width / 2 - 18 : geo.size.width, height: geo.size.height)
+        }
+        .allowsHitTesting(false)
+        .transition(.opacity)
     }
 }
 

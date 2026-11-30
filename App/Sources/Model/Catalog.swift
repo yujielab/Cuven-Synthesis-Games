@@ -95,7 +95,11 @@ final class Catalog {
     func silhouette(_ c: CharacterInfo) -> UIImage {
         if let s = silhouetteCache[c.file] { return s }
         let src = image(c)
-        let renderer = UIGraphicsImageRenderer(size: src.size)
+        // At the picture's own scale (500x500 px), not the screen's: 3x would make each one 1500x1500.
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = src.scale
+        format.preferredRange = .standard
+        let renderer = UIGraphicsImageRenderer(size: src.size, format: format)
         let out = renderer.image { ctx in
             src.draw(at: .zero)
             UIColor(white: 0.18, alpha: 1).setFill()

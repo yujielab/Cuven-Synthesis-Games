@@ -259,6 +259,52 @@ final class MatchTests: XCTestCase {
 }
 
 final class HeroTests: XCTestCase {
+    func testHeroSnapshotBonusFollowsTheNormalDrop() {
+        // 小八「拍立得」: after the hero the seat makes its normal drop, then the bonus drop.
+        var m = Match(setup: MatchSetup(seed: 4, firstSeat: 0, sets: ["C", "A"], turnsEach: 4, skillsEnabled: false,
+                                        bubbleEveryBags: 0))
+        var snap = m.snapshot()
+        snap.heroMeter = [Match.heroMax, 0]
+        m.apply(snap)
+        XCTAssertTrue(m.callHero().contains(.heroCalled(seat: 0, skill: .snapshot)))
+        _ = m.simulateToTurnEnd()
+        XCTAssertEqual(m.phase, .aiming)
+        XCTAssertEqual(m.currentSeat, 0)
+        guard case .dropped(_, _, _, _, let firstBonus)? = m.drop(x: 60) else { return XCTFail("no drop") }
+        XCTAssertFalse(firstBonus, "the drop after the hero is the normal turn")
+        _ = m.simulateToTurnEnd()
+        XCTAssertEqual(m.regularTurns[0], 1)
+        XCTAssertEqual(m.currentSeat, 0, "the bonus drop comes straight after")
+        guard case .dropped(_, _, _, _, let secondBonus)? = m.drop(x: 300) else { return XCTFail("no bonus drop") }
+        XCTAssertTrue(secondBonus)
+        _ = m.simulateToTurnEnd()
+        XCTAssertEqual(m.regularTurns[0], 1)
+        XCTAssertEqual(m.currentSeat, 1)
+        var n = 0
+        while m.phase != .finished && n < 40 {
+            m.drop(x: Double(40 + (n * 53) % 280))
+            _ = m.simulateToTurnEnd()
+            n += 1
+        }
+        XCTAssertEqual(m.phase, .finished)
+        XCTAssertEqual(m.regularTurns, [4, 4], "both seats get exactly turnsEach turns")
+    }
+
+    func testBubbleDoesNotUpgradeOrStealAKing() {
+        var w = World(skills: .none, ownerSets: ["A", "B"])
+        w.mergeOwner = 0
+        let rk = Tier.radius(12)
+        let king = w.spawn(tier: 12, owner: 1, at: Vec2(180, rk))
+        w.spawn(tier: 0, owner: 0, at: Vec2(180, rk * 2 + 22))
+        var popped = false
+        for _ in 0..<600 {
+            for e in w.step() { if case .bubblePopped = e { popped = true } }
+        }
+        XCTAssertFalse(popped)
+        XCTAssertEqual(w.body(id: king)?.tier, 12)
+        XCTAssertEqual(w.body(id: king)?.owner, 1)
+    }
+
     func testLosingPiecesChargesMeterAndHeroFires() {
         var m = Match(setup: MatchSetup(seed: 9, sets: ["A", "B"], skillsEnabled: false, bubbleEveryBags: 0))
         // Seat 1 owns lots of small pieces; seat 0 (吉伊卡哇 set) has a full meter.

@@ -569,7 +569,8 @@ final class JarScene: SKScene {
         case .graduated(let pos, let owner, _, _, _, _):
             let p = scenePoint(pos)
             sparkles(at: p, color: .systemYellow, count: 40, spread: 160)
-            floatText("毕业啦!", at: p, color: versus ? seatUIColor(owner) : UIColor(hex: 0xF5B700), size: 34)
+            floatText("毕业啦!", at: p, color: versus ? seatUIColor(owner) : UIColor(hex: 0xF5B700), size: 34,
+                      shade: Self.labelShade)
             shake(amount: 8)
         case .bubblePopped(_, let target, let newTier, let prev, let owner, _):
             if let n = nodes[target] {
@@ -578,7 +579,8 @@ final class JarScene: SKScene {
                 if versus && prev != owner {
                     floatText("彩虹抢夺!", at: CGPoint(x: n.position.x, y: n.position.y + 30), color: seatUIColor(owner), size: 18)
                 } else {
-                    floatText("升级!", at: CGPoint(x: n.position.x, y: n.position.y + 30), color: Theme.tierColor(newTier), size: 18)
+                    floatText("升级!", at: CGPoint(x: n.position.x, y: n.position.y + 30), color: Theme.tierColor(newTier), size: 18,
+                              shade: Self.labelShade)
                 }
             }
         case .skill(let s):
@@ -669,10 +671,14 @@ final class JarScene: SKScene {
     func chainLabel(_ chain: Int, at p: CGPoint) {
         let words = chain >= 6 ? "\(chain) 连!! 超神!" : chain >= 4 ? "\(chain) 连! 太强了" : "\(chain) 连!"
         floatText(words, at: CGPoint(x: min(max(p.x, 70), size.width - 70), y: p.y + 36),
-                  color: Theme.tierColor(min(chain + 2, 12)), size: CGFloat(18 + min(chain, 7) * 3))
+                  color: Theme.tierColor(min(chain + 2, 12)), size: CGFloat(18 + min(chain, 7) * 3), shade: Self.labelShade)
     }
 
-    func floatText(_ text: String, at p: CGPoint, color: UIColor, size: CGFloat) {
+    /// Dark backing for light tier-coloured labels (yellow, mint, silver, gold) on the cream glass.
+    static let labelShade = UIColor(hex: 0x4A3B33, alpha: 0.85)
+
+    func floatText(_ text: String, at p: CGPoint, color: UIColor, size: CGFloat,
+                   shade: UIColor = UIColor(white: 1, alpha: 0.95)) {
         let label = SKLabelNode(fontNamed: "PingFangSC-Semibold")
         label.text = text
         label.fontSize = size
@@ -682,10 +688,13 @@ final class JarScene: SKScene {
         let shadow = SKLabelNode(fontNamed: "PingFangSC-Semibold")
         shadow.text = text
         shadow.fontSize = size
-        shadow.fontColor = UIColor(white: 1, alpha: 0.95)
+        shadow.fontColor = shade
         shadow.position = CGPoint(x: 0, y: -2)
         shadow.zPosition = -1
         label.addChild(shadow)
+        // Keep the whole label inside the scene, including its 1.15 pop (`size` is the font size here).
+        let half: CGFloat = label.frame.width * 0.58
+        label.position.x = min(max(p.x, half), max(half, self.size.width - half))
         label.setScale(0.4)
         addChild(label)
         label.run(.sequence([

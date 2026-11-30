@@ -7,10 +7,12 @@ import MergeCore
 final class SoundEngine {
     static let shared = SoundEngine()
 
-    var enabled = true
+    var enabled = true {
+        didSet { if enabled != oldValue { idleIfSilent() } }
+    }
     /// Background music (separate from sound effects).
     var musicEnabled = true {
-        didSet { if musicEnabled != oldValue { updateMusic() } }
+        didSet { if musicEnabled != oldValue { updateMusic(); idleIfSilent() } }
     }
 
     private let engine = AVAudioEngine()
@@ -21,6 +23,7 @@ final class SoundEngine {
     private var sfx: [String: AVAudioPCMBuffer] = [:]
     private var started = false
     private var lastPlay: [String: TimeInterval] = [:]
+    private var lastStartAttempt: TimeInterval = -10
 
     private let musicPlayer = AVAudioPlayerNode()
     private let musicVolume: Float = 0.3
@@ -56,6 +59,8 @@ final class SoundEngine {
 
     /// Called at launch and whenever the app becomes active.
     func start() {
+        // Sound and music both off: leave the audio hardware alone.
+        guard enabled || musicEnabled else { return }
         guard !started || !engine.isRunning else {
             // Back from the background: the player may have started their own music
             // meanwhile (the silence hint is only posted to the foreground app).
@@ -92,12 +97,25 @@ final class SoundEngine {
         })
     }
 
+    /// Sound and music both off: stop the audio hardware instead of mixing silence.
+    private func idleIfSilent() {
+        guard !enabled, !musicEnabled, engine.isRunning else { return }
+        engine.pause()
+    }
+
     private func play(_ buffer: AVAudioPCMBuffer?, key: String, minGap: TimeInterval = 0.03, volume: Float = 1) {
         guard enabled, let buffer else { return }
-        if !started || !engine.isRunning { started = false; start() }
-        guard started else { return }
         let now = ProcessInfo.processInfo.systemUptime
         if let last = lastPlay[key], now - last < minGap { return }
+        if !started || !engine.isRunning {
+            // Restarting goes through the audio server and can block (e.g. during a phone call):
+            // while it keeps failing, retry at most once a second.
+            guard now - lastStartAttempt > 1 else { return }
+            lastStartAttempt = now
+            started = false
+            start()
+        }
+        guard started else { return }
         lastPlay[key] = now
         let p = players[nextPlayer]
         nextPlayer = (nextPlayer + 1) % players.count

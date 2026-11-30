@@ -64,6 +64,13 @@ final class VersusController: JarSceneDriver {
     @ObservationIgnored private var recorded = false
     @ObservationIgnored private var turnAnnounced = -1
     @ObservationIgnored private var emoteClock: Double = 0
+    /// Exact turn clock; `timeLeft` publishes it in 0.1 s steps so the HUD is not rebuilt every frame.
+    @ObservationIgnored private var turnClock: Double = 12
+    /// Match whose stats (captures, chains, album unlocks, recorded result) are being tallied.
+    /// A reconnect sync of the same match keeps them; only a new match resets them.
+    @ObservationIgnored private var statsMatchId = -1
+    /// A "对手掉线了" notice was shown and not yet answered by "对手回来了".
+    @ObservationIgnored private var peerAway = false
 
     var sets: [String] { setup.sets }
     var names: [String] { setup.names }
@@ -100,6 +107,7 @@ final class VersusController: JarSceneDriver {
         localSeat = sess.localSeat
         self.setup = setup
         matchNumber = matchId
+        statsMatchId = matchId
         scene = JarScene(config: sess.match.world.config, ownerSets: setup.sets, versus: true)
         scene.driver = self
         scene.showTierNumbers = app.settings.tierNumbers
@@ -109,6 +117,11 @@ final class VersusController: JarSceneDriver {
             self.apply(self.session.receive(m))
         }
         beginTurn()
+        // Rejoining a running (or finished) match from the lobby: adopt the server's state.
+        if let s = client.rejoinSync {
+            apply(session.receive(s))
+            if let f = client.rejoinForfeit { apply(session.receive(f)) }
+        }
     }
 
     // MARK: Turn flow
@@ -117,7 +130,8 @@ final class VersusController: JarSceneDriver {
         refreshHUD()
         guard !finished else { return }
         begunPly = match.ply
-        timeLeft = Double(match.setup.turnSeconds)
+        turnClock = Double(match.setup.turnSeconds)
+        timeLeft = turnClock
         lastTickSecond = 99
         useNext = false
         aiDecision = nil
@@ -141,14 +155,18 @@ final class VersusController: JarSceneDriver {
         if finished != session.finished { finished = session.finished }
         if winner != session.winner { winner = session.winner }
         if forfeitLoser != session.forfeitLoser { forfeitLoser = session.forfeitLoser }
-        scores = match.scores
-        turnsLeft = [match.turnsLeft(seat: 0), match.turnsLeft(seat: 1)]
-        currentSeat = match.currentSeat
-        phase = match.phase
-        heroMeter = match.heroMeter
-        pieces = [[match.currentPiece(seat: 0), match.nextPiece(seat: 0)], [match.currentPiece(seat: 1), match.nextPiece(seat: 1)]]
-        let s = scores
-        lead = s[0] == s[1] ? nil : (s[0] > s[1] ? 0 : 1)
+        // Runs every frame while a drop resolves: only write (and so notify views) on change.
+        let s = match.scores
+        if scores != s { scores = s }
+        let left = [match.turnsLeft(seat: 0), match.turnsLeft(seat: 1)]
+        if turnsLeft != left { turnsLeft = left }
+        if currentSeat != match.currentSeat { currentSeat = match.currentSeat }
+        if phase != match.phase { phase = match.phase }
+        if heroMeter != match.heroMeter { heroMeter = match.heroMeter }
+        let p = [[match.currentPiece(seat: 0), match.nextPiece(seat: 0)], [match.currentPiece(seat: 1), match.nextPiece(seat: 1)]]
+        if pieces != p { pieces = p }
+        let l: Int? = s[0] == s[1] ? nil : (s[0] > s[1] ? 0 : 1)
+        if lead != l { lead = l }
     }
 
     // MARK: JarSceneDriver
@@ -169,8 +187,11 @@ final class VersusController: JarSceneDriver {
         case .aiming:
             tickAiming(dt)
         case .simulating, .heroing:
+            // apply() refreshes the HUD phase, so remember whether this was a hero entrance first.
+            let wasHeroing = match.phase == .heroing
             apply(session.advance(dt))
-            if match.phase == .aiming && phase != .aiming { beginTurnIfReady() }
+            // After a hero entrance the same seat continues aiming (no turnEnded event).
+            if wasHeroing && match.phase == .aiming { beginTurnIfReady() }
         case .finished:
             break
         }
@@ -182,24 +203,34 @@ final class VersusController: JarSceneDriver {
         // After a hero entrance the same seat continues aiming.
         refreshHUD()
         let seat = match.currentSeat
-        scene.setHeld(tier: useNext ? match.nextPiece(seat: seat) : match.currentPiece(seat: seat), owner: seat, x: aimX)
+        // The cut-in ran while the clock was frozen: leave at least 5 s to re-aim after it.
+        if turnClock < 5 {
+            turnClock = 5
+            timeLeft = 5
+            lastTickSecond = 99
+        }
+        scene.setHeld(tier: useNext ? match.nextPiece(seat: seat) : match.currentPiece(seat: seat), owner: seat,
+                      x: seat == localSeat ? aimX : scene.heldX)
         scene.aimEnabled = seat == localSeat
+        if seat == localSeat { scene.updateAim(x: aimX, bodies: match.world.bodies) }
     }
 
     private func tickAiming(_ dt: Double) {
         let seat = match.currentSeat
-        timeLeft = max(0, timeLeft - dt)
+        turnClock = max(0, turnClock - dt)
+        let shown = (turnClock * 10).rounded(.up) / 10
+        if shown != timeLeft { timeLeft = shown }
         if seat == localSeat && DebugLaunch.autoplay && !isOnline {
             driveAI(.normal, dt)
             return
         }
         if seat == localSeat {
-            let sec = Int(ceil(timeLeft))
+            let sec = Int(ceil(turnClock))
             if sec <= 3 && sec != lastTickSecond && sec > 0 {
                 lastTickSecond = sec
                 SoundEngine.shared.tick()
             }
-            if timeLeft <= 0 { jarRelease(x: aimX) }
+            if turnClock <= 0 { jarRelease(x: aimX) }
             if let c = client {
                 aimSendClock -= dt
                 if aimSendClock <= 0 && abs(lastAimSent - aimX) > 0.5 {
@@ -337,8 +368,13 @@ final class VersusController: JarSceneDriver {
             Haptics.shared.warning()
             let mine = removed.filter { $0.owner == localSeat }.reduce(0) { $0 + $1.value }
             let theirs = removed.filter { $0.owner != localSeat }.reduce(0) { $0 + $1.value }
-            if mine > 0 { show("被挤出去了!", "对手 +\(mine) 分", tint: Theme.seatHex[1]) }
-            if theirs > 0 { show("挤出对手!", "你 +\(theirs) 分", tint: Theme.seatHex[0]) }
+            if mine > 0 && theirs > 0 {
+                show("互相挤出!", "你 +\(theirs) · 对手 +\(mine)", tint: 0xFF6F61)
+            } else if mine > 0 {
+                show("被挤出去了!", "对手 +\(mine) 分", tint: Theme.seatHex[1])
+            } else if theirs > 0 {
+                show("挤出对手!", "你 +\(theirs) 分", tint: Theme.seatHex[0])
+            }
         case .turnEnded(let ply, _, let bonus):
             onTurnEnded(ply: ply, bonus: bonus)
         case .heroCalled(let seat, let skill):
@@ -394,8 +430,14 @@ final class VersusController: JarSceneDriver {
             showEmote(seat: seat, id: id)
             Haptics.shared.select()
         case let .peer(_, connected):
-            if !connected { show("对手掉线了", "等待对方重连（60 秒）", tint: 0x8A8A8A) }
-            else { show("对手回来了", "继续对战!", tint: 0x5CC46B) }
+            // The server announces every reconnect; only answer a drop-out the player was told about.
+            if !connected {
+                peerAway = true
+                show("对手掉线了", "等待对方重连（60 秒）", tint: 0x8A8A8A)
+            } else if peerAway {
+                peerAway = false
+                show("对手回来了", "继续对战!", tint: 0x5CC46B)
+            }
         case .finished(let w):
             finish(winner: w)
         }
@@ -425,7 +467,18 @@ final class VersusController: JarSceneDriver {
         case .skill(let s):
             let t = Feedback.skillToast(s, ownerSets: sets, solo: false)
             show(t.title, t.detail, tint: Theme.seatHex[seatColorIndex(s.owner)])
-            if s.skill == .spotlight || s.skill == .courage { captures[s.owner] += s.affectedIds.count }
+            if s.skill == .spotlight || s.skill == .courage {
+                captures[s.owner] += s.affectedIds.count
+                // Stolen pieces go into the 战利品图鉴 like merge captures.
+                if s.owner == localSeat {
+                    for id in s.affectedIds {
+                        if let b = match.world.body(id: id), b.tier > 0,
+                           let c = Catalog.shared.character(set: sets[opponentSeat], tier: b.tier) {
+                            capturedChars.append(c)
+                        }
+                    }
+                }
+            }
         case .graduated(_, let owner, _, _, _, _):
             show("王冠毕业!", "+4096 分归\(owner == localSeat ? "你" : "对手")", tint: 0xF5B700)
         case .impact:
@@ -447,15 +500,20 @@ final class VersusController: JarSceneDriver {
         scene.ownerSets = match.setup.sets
         scene.localSeat = localSeat
         scene.reset()
-        report = nil
-        recorded = false
-        rematchVotes = []
-        captures = [0, 0]
-        bestChain = [0, 0]
-        heroes = [0, 0]
-        madeTiers = []
-        capturedChars = []
-        turnAnnounced = -1
+        // A reconnect sync replays the same match: keep its result and tallies, so a finished
+        // match is not recorded twice and nothing gathered before the reconnect is lost.
+        if session.matchId != statsMatchId {
+            statsMatchId = session.matchId
+            report = nil
+            recorded = false
+            rematchVotes = []
+            captures = [0, 0]
+            bestChain = [0, 0]
+            heroes = [0, 0]
+            madeTiers = []
+            capturedChars = []
+            turnAnnounced = -1
+        }
         begunPly = -1
         aiTask?.cancel()
         aiTask = nil
@@ -517,6 +575,8 @@ final class VersusController: JarSceneDriver {
 
     func leave() {
         aiTask?.cancel()
+        // 中途离开判负: record the loss here instead of relying on the server's echo arriving in time.
+        if isOnline && !session.finished { apply(session.concede()) }
         client?.leave()
     }
 

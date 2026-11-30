@@ -16,7 +16,18 @@ struct ResultCard: View {
     @Environment(AppModel.self) private var app
     @State private var appear = false
 
+    /// Centred when it fits; scrolls when it does not (iPhone landscape is only ~360 pt tall),
+    /// so the buttons are always reachable.
     var body: some View {
+        GeometryReader { geo in
+            ScrollView(.vertical, showsIndicators: false) {
+                card.frame(maxWidth: .infinity, minHeight: geo.size.height)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+        }
+    }
+
+    private var card: some View {
         VStack(spacing: 14) {
             if let hero {
                 Character3DView(hero, interactive: true, autoSpin: false, celebrate: true)
@@ -73,6 +84,7 @@ struct ResultCard: View {
                     secondary.1()
                 } label: {
                     Text(secondary.0).font(.system(size: 17, weight: .bold, design: .rounded))
+                        .lineLimit(1).minimumScaleFactor(0.7)
                         .frame(maxWidth: .infinity).padding(.vertical, 13)
                 }
                 .buttonStyle(.glass)
@@ -81,6 +93,7 @@ struct ResultCard: View {
                     primary.1()
                 } label: {
                     Text(primary.0).font(.system(size: 17, weight: .heavy, design: .rounded))
+                        .lineLimit(1).minimumScaleFactor(0.7)
                         .frame(maxWidth: .infinity).padding(.vertical, 13)
                 }
                 .buttonStyle(.glassProminent)

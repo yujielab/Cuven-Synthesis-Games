@@ -36,6 +36,8 @@ final class SoloController: JarSceneDriver {
     @ObservationIgnored private var autoClock: Double = 1
     /// A release that happened during the drop cooldown; dropped as soon as allowed.
     @ObservationIgnored private var queuedRelease: Double?
+    /// Seconds of slow motion left after a big chain (4 连+), so the moment lands.
+    @ObservationIgnored private var hitStop: Double = 0
 
     init(set: String, daily: Bool = false, app: AppModel) {
         self.set = set
@@ -56,6 +58,8 @@ final class SoloController: JarSceneDriver {
             score = g.score
             drops = g.drops
             heroMeter = g.heroMeter
+            // Tiers made before the save still unlock album entries at game over.
+            madeTiers = g.tiersMade.sorted()
             scene.sync(g.world.bodies)
             show("已恢复上一局", "继续加油!")
         }
@@ -82,6 +86,10 @@ final class SoloController: JarSceneDriver {
         report = nil
         recorded = false
         madeTiers = []
+        // A tap queued just before the jar overflowed must not drop into the new game.
+        queuedRelease = nil
+        toast = nil
+        hitStop = 0
         score = 0
         drops = 0
         bestChain = 0
@@ -105,7 +113,8 @@ final class SoloController: JarSceneDriver {
     func jarTick(_ dt: Double) {
         guard !paused, !isOver else { return }
         let wasReady = game.canDrop
-        let events = game.advance(dt)
+        let events = game.advance(hitStop > 0 ? dt * 0.35 : dt)
+        hitStop = max(0, hitStop - dt)
         for e in events { handle(e) }
         scene.sync(game.world.bodies)
         if game.canDrop, let x = queuedRelease {
@@ -184,7 +193,9 @@ final class SoloController: JarSceneDriver {
             scene.play(w)
             Feedback.handle(w, ownerSets: [set])
             switch w {
-            case .merged(let m): madeTiers.append(m.tier)
+            case .merged(let m):
+                madeTiers.append(m.tier)
+                if m.chain >= 4 { hitStop = 0.3 }
             case .bubblePopped(_, _, let t, _, _, _): madeTiers.append(t)
             case .skill(let s):
                 let t = Feedback.skillToast(s, ownerSets: [set], solo: true)
