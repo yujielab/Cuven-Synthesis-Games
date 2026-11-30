@@ -11,6 +11,8 @@ struct ResultCard: View {
     var primary: (String, () -> Void)
     var secondary: (String, () -> Void)
     var extra: String? = nil
+    /// Colour of the primary button; defaults to the headline tint.
+    var buttonTint: Color? = nil
     @Environment(AppModel.self) private var app
     @State private var appear = false
 
@@ -81,7 +83,7 @@ struct ResultCard: View {
                         .frame(maxWidth: .infinity).padding(.vertical, 13)
                 }
                 .buttonStyle(.glassProminent)
-                .tint(tint)
+                .tint(buttonTint ?? tint)
             }
         }
         .padding(22)

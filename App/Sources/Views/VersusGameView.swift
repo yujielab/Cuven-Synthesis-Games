@@ -246,7 +246,8 @@ struct VersusBoard: View {
                                ("主角登场", "\(c.heroes[me]) 次")],
                        report: c.report, hero: won ? Catalog.shared.crown(of: c.sets[me]) : nil,
                        primary: (rematchText, { c.rematch() }),
-                       secondary: ("返回", { leave() }))
+                       secondary: ("返回", { leave() }),
+                       buttonTint: won ? Theme.seatSwiftUI(0) : Theme.accent)
         }
     }
 
