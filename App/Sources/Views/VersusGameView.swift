@@ -32,17 +32,23 @@ struct OnlineGameView: View {
             PlayfulBackground()
             if let c = controller {
                 VersusBoard(controller: c)
-                if let room = app.room, !c.finished, let text = bannerText(room) {
-                    VStack {
-                        Label(text, systemImage: "wifi.exclamationmark")
-                            .font(.system(size: 14, weight: .bold, design: .rounded))
-                            .padding(.horizontal, 14).padding(.vertical, 8)
-                            .glassEffect(.regular, in: .capsule)
-                            .onTapGesture { if case .failed = room.status { room.resync() } }
-                            .padding(.top, 60)
-                        Spacer()
+                let notice: String? = c.finished ? nil : app.room.flatMap { (room: RoomClient) -> String? in bannerText(room) }
+                ZStack {
+                    if let room = app.room, let text = notice {
+                        VStack {
+                            Label(text, systemImage: "wifi.exclamationmark")
+                                .font(.system(size: 14, weight: .bold, design: .rounded))
+                                .contentTransition(.opacity)
+                                .padding(.horizontal, 14).padding(.vertical, 8)
+                                .glassEffect(.regular, in: .capsule)
+                                .onTapGesture { if case .failed = room.status { room.resync() } }
+                                .padding(.top, 60)
+                            Spacer()
+                        }
+                        .transition(.move(edge: .top).combined(with: .opacity))
                     }
                 }
+                .animation(GameMotion.gentle, value: notice)
             } else {
                 ProgressView("连接中…")
             }
@@ -72,12 +78,17 @@ struct OnlineGameView: View {
     }
 }
 
-/// The shared versus screen.
+/// The shared versus screen. Whose turn it is reads at a glance: that player's card lights up in
+/// their colour (a shine sweeps across it as the turn begins) while the other one steps back, and
+/// the banner under the cards slides in from that player's side, filled in my colour while I aim.
 struct VersusBoard: View {
     let controller: VersusController
     @Environment(AppModel.self) private var app
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showPause = false
+    /// The result card comes up a beat after the match ends, so the last moment in the jar lands first.
+    @State private var showResult = false
 
     private var c: VersusController { controller }
     private var me: Int { c.localSeat }
@@ -92,7 +103,7 @@ struct VersusBoard: View {
                         miniCard(seat: me)
                         miniCard(seat: opp)
                     }
-                    bannerRow
+                    turnBanner(stacked: false)
                 }
                 .padding(.top, 2)
             } bottom: {
@@ -100,27 +111,13 @@ struct VersusBoard: View {
             } side: {
                 HStack { RoundIconButton(icon: "pause.fill", label: "菜单") { openPause() }; Spacer() }
                 playerPanel(seat: opp)
-                bannerRow
+                turnBanner(stacked: true)
                 playerPanel(seat: me)
                 VersusControlBar(controller: c)
             }
-            if let e = c.emote {
-                VStack {
-                    Text(e.text).font(.system(size: 54))
-                        .padding(14)
-                        .background(RoundedRectangle(cornerRadius: 24).fill(.white))
-                        .overlay(RoundedRectangle(cornerRadius: 24).strokeBorder(Theme.seatSwiftUI(e.seat == me ? 0 : 1), lineWidth: 4))
-                        .shadow(radius: 6)
-                        .padding(.top, e.seat == me ? 230 : 40)
-                        .transition(.scale.combined(with: .opacity))
-                    Spacer()
-                }
-                .animation(.spring(duration: 0.3, bounce: 0.5), value: e.text)
-                .allowsHitTesting(false)
-            }
-            if !app.profile.seenVersusCoach && c.isMyTurn {
-                JarCoachMark(text: "轮到你啦：拖动瞄准、松手投放\n点「点我交换」可以换一只投")
-            }
+            emoteLayer
+            GameCoach(text: "轮到你啦：拖动瞄准、松手投放\n点「点我交换」可以换一只投",
+                      visible: !app.profile.seenVersusCoach && c.isMyTurn && !showPause)
             HeroShowcaseLayer(showcase: c.heroShowcase)
             DiscoveryLayer(discovery: c.discovery, toastVisible: c.toast != nil)
             resultLayer
@@ -132,21 +129,60 @@ struct VersusBoard: View {
         .onChange(of: c.turnsLeft[c.localSeat]) { _, _ in
             if !app.profile.seenVersusCoach { app.updateProfile { $0.seenVersusCoach = true } }
         }
-        .onAppear { SoundEngine.shared.playMusic(set: c.setup.sets[c.localSeat]) }
+        .onAppear {
+            SoundEngine.shared.playMusic(set: c.setup.sets[c.localSeat])
+            // Both crowns can make a hero entrance, and mine comes back on the menu and result
+            // cards: load their figures now, so they are ready the moment they are needed.
+            let crowns: [CharacterInfo] = c.sets.compactMap { (s: String) -> CharacterInfo? in Catalog.shared.crown(of: s) }
+            Character3DView.preload(crowns)
+        }
         .onChange(of: scenePhase) { _, phase in
             // Leaving the app mid-match against the computer opens the pause menu (online can't pause).
             if phase != .active && !c.isOnline && !c.finished { c.paused = true; showPause = true }
         }
+        .task(id: c.finished) {
+            guard c.finished else {
+                showResult = false
+                return
+            }
+            do { try await Task.sleep(for: .milliseconds(reduceMotion ? 150 : 600)) } catch { return }
+            showResult = true
+        }
     }
 
     private func openPause() {
-        withAnimation(.easeOut(duration: 0.2)) { showPause = true }
+        withAnimation(GameMotion.fade) { showPause = true }
     }
 
     // MARK: Panels
 
+    /// The seat's two pieces (current, then next): each one is replaced with the piece-swap
+    /// transition whenever that seat drops, so a new piece always visibly arrives.
+    private func pieces(seat: Int, big: CGFloat, small: CGFloat, spacing: CGFloat) -> some View {
+        let colorIdx = seat == me ? 0 : 1
+        let turn: Int = c.turnsLeft[seat]
+        let first: Int = c.pieces[seat][0]
+        let second: Int = c.pieces[seat][1]
+        return HStack(alignment: .bottom, spacing: spacing) {
+            ZStack {
+                PieceView(tier: first, set: c.sets[seat], size: big, seat: colorIdx)
+                    .id("\(turn)-\(first)")
+                    .transition(.pieceSwap(scale: 0.5))
+            }
+            .frame(width: big, height: big)
+            ZStack {
+                PieceView(tier: second, set: c.sets[seat], size: small, seat: colorIdx)
+                    .opacity(0.75)
+                    .id("\(turn)-\(second)")
+                    .transition(.pieceSwap(scale: 0.5))
+            }
+            .frame(width: small, height: small)
+        }
+        .animation(GameMotion.settle, value: "\(turn)-\(first)-\(second)")
+    }
+
     /// Compact player card for portrait phones (two fit side by side). The seat whose turn it is
-    /// lights up in its colour.
+    /// lights up in its colour; the other steps back (smaller, dimmer).
     private func miniCard(seat: Int) -> some View {
         let isTurn = c.currentSeat == seat && !c.finished
         let colorIdx = seat == me ? 0 : 1
@@ -164,32 +200,40 @@ struct VersusBoard: View {
                         .transition(.scale(scale: 0.3).combined(with: .opacity))
                 }
                 Spacer(minLength: 0)
-                PoppingScore(value: c.scores[seat], size: 24, color: seatColor, anchor: .trailing)
+                PoppingScore(value: c.scores[seat], size: 24, color: seatColor, anchor: .trailing, flash: nil)
             }
-            MeterBar(value: meter, color: Theme.gold, height: 5, glowing: meter >= 1)
+            // No shimmer when full: the hero button's glow and hop say it (one calm loop, as in solo).
+            MeterBar(value: meter, color: Theme.gold, height: 5)
             HStack(spacing: 3) {
                 Text("剩\(c.turnsLeft[seat]) · 抢\(c.captures[seat])")
                     .font(.system(size: 10, weight: .semibold, design: .rounded)).opacity(0.65)
+                    .monospacedDigit()
                     .contentTransition(.numericText())
+                    .animation(GameMotion.digits, value: c.turnsLeft[seat])
+                    .animation(GameMotion.digits, value: c.captures[seat])
                     .lineLimit(1).minimumScaleFactor(0.8)
                 Spacer(minLength: 0)
-                HStack(spacing: 3) {
-                    PieceView(tier: c.pieces[seat][0], set: c.sets[seat], size: 22, seat: colorIdx)
-                    PieceView(tier: c.pieces[seat][1], set: c.sets[seat], size: 16, seat: colorIdx).opacity(0.75)
-                }
-                .modifier(PopOnChange(trigger: c.turnsLeft[seat], amount: 0.18, anchor: .trailing))
+                pieces(seat: seat, big: 22, small: 16, spacing: 3)
             }
         }
         .foregroundStyle(Theme.ink)
+        .opacity(isTurn || c.finished ? 1 : 0.82)
         .padding(.horizontal, 8).padding(.vertical, 6)
         .background {
             shape.fill(Color.white.opacity(isTurn ? 0.92 : 0.5))
                 .shadow(color: seatColor.opacity(isTurn ? 0.35 : 0), radius: isTurn ? 8 : 0, x: 0, y: 2)
         }
         .overlay(shape.strokeBorder(isTurn ? seatColor : Color.clear, lineWidth: 2.5))
+        .overlay {
+            if isTurn {
+                ShineSweep(delay: 0.12, duration: 0.7)
+                    .clipShape(shape)
+                    .id(c.turnPly)
+            }
+        }
         .scaleEffect(isTurn ? 1 : 0.97)
-        .animation(.spring(response: 0.35, dampingFraction: 0.7), value: isTurn)
-        .animation(.spring(response: 0.3, dampingFraction: 0.6), value: c.lead)
+        .animation(GameMotion.settle, value: isTurn)
+        .animation(GameMotion.snappy, value: c.lead)
     }
 
     /// Full player panel for the side column of the wide layout.
@@ -211,52 +255,54 @@ struct VersusBoard: View {
                             .transition(.scale(scale: 0.3).combined(with: .opacity))
                     }
                 }
-                MeterBar(value: meter, color: Theme.gold, height: 6, glowing: meter >= 1)
+                MeterBar(value: meter, color: Theme.gold, height: 6)
                 Text("剩 \(c.turnsLeft[seat]) 回合 · 抢到 \(c.captures[seat])")
                     .font(.system(size: 11, weight: .semibold, design: .rounded)).opacity(0.65)
+                    .monospacedDigit()
                     .contentTransition(.numericText())
+                    .animation(GameMotion.digits, value: c.turnsLeft[seat])
+                    .animation(GameMotion.digits, value: c.captures[seat])
+                    .lineLimit(1).minimumScaleFactor(0.8)
             }
             Spacer(minLength: 4)
-            HStack(spacing: 4) {
-                PieceView(tier: c.pieces[seat][0], set: c.sets[seat], size: 38, seat: colorIdx)
-                PieceView(tier: c.pieces[seat][1], set: c.sets[seat], size: 28, seat: colorIdx).opacity(0.75)
-            }
-            .modifier(PopOnChange(trigger: c.turnsLeft[seat], amount: 0.15))
-            PoppingScore(value: c.scores[seat], size: 32, color: seatColor, anchor: .trailing)
+            pieces(seat: seat, big: 38, small: 28, spacing: 4)
+            PoppingScore(value: c.scores[seat], size: 32, color: seatColor, anchor: .trailing, flash: nil)
                 .frame(minWidth: 56, alignment: .trailing)
         }
         .foregroundStyle(Theme.ink)
+        .opacity(isTurn || c.finished ? 1 : 0.85)
         .padding(.horizontal, 12).padding(.vertical, 10)
         .background {
             shape.fill(Color.white.opacity(isTurn ? 0.88 : 0.5))
                 .shadow(color: seatColor.opacity(isTurn ? 0.35 : 0), radius: isTurn ? 10 : 0, x: 0, y: 3)
         }
         .overlay(shape.strokeBorder(isTurn ? seatColor : Color.clear, lineWidth: 3))
-        .scaleEffect(isTurn ? 1 : 0.98)
-        .animation(.spring(response: 0.35, dampingFraction: 0.7), value: isTurn)
-        .animation(.spring(response: 0.3, dampingFraction: 0.6), value: c.lead)
-    }
-
-    /// Turn banner, plus the latest merge chain beside it.
-    private var bannerRow: some View {
-        HStack(spacing: 6) {
-            turnBanner
-            if let combo = c.combo {
-                ComboChip(combo: combo, who: combo.owner == me ? "我" : "对手")
-                    .transition(.scale(scale: 0.5).combined(with: .opacity))
+        .overlay {
+            if isTurn {
+                ShineSweep(delay: 0.12, duration: 0.7)
+                    .clipShape(shape)
+                    .id(c.turnPly)
             }
         }
-        .animation(.spring(response: 0.3, dampingFraction: 0.62), value: c.combo)
+        .scaleEffect(isTurn ? 1 : 0.98)
+        .animation(GameMotion.settle, value: isTurn)
+        .animation(GameMotion.snappy, value: c.lead)
     }
 
-    /// Whose turn it is. Filled in my colour while I aim (red for the last 3 seconds); each new
-    /// turn or phase slides in from the side of the player it belongs to.
-    private var turnBanner: some View {
+    /// The match's status line under the player cards (between the panels in the wide layout).
+    /// Each new turn slides in from the side of the player it belongs to (from above or below
+    /// when `stacked`). While I aim it is filled in my colour with the countdown bar, and for the
+    /// last three seconds it turns red and pulses with each tick; on the opponent's turn it is
+    /// tinted with their colour. While a drop resolves it shows the chain as it grows, so the
+    /// HUD never shifts to make room for a separate chip.
+    private func turnBanner(stacked: Bool) -> some View {
         let mine = c.currentSeat == me
-        let myAim = mine && c.phase == .aiming && !c.finished
-        let seconds = Int(ceil(c.timeLeft))
+        let aiming = c.phase == .aiming && !c.finished
+        let myAim = mine && aiming
+        let theirAim = !mine && aiming
+        let seconds = max(0, Int(ceil(c.timeLeft)))
         let urgent = myAim && seconds <= 3
-        let key = "\(c.currentSeat)-\(c.phase)-\(c.finished)"
+        let combo: ComboFlash? = c.phase == .simulating && !c.finished ? c.combo : nil
         let text: String
         let icon: String
         if c.finished {
@@ -265,6 +311,9 @@ struct VersusBoard: View {
         } else if c.phase == .heroing {
             text = "主角登场中…"
             icon = "sparkles"
+        } else if let combo {
+            text = "\(combo.owner == me ? "我" : "对手") \(combo.chain) 连锁!"
+            icon = "flame.fill"
         } else if c.phase == .simulating {
             text = "合成中…"
             icon = "arrow.triangle.merge"
@@ -276,54 +325,104 @@ struct VersusBoard: View {
                 : (c.timeLeft > 0 ? "对手的回合 · \(seconds) 秒" : "等待对手操作…")
             icon = "hourglass"
         }
-        let fill: Color = urgent ? Color(hex: 0xF0414F) : Theme.seatSwiftUI(0)
+        let red = Color(hex: 0xF0414F)
+        // A solid fill (white text) while I aim or a chain is shown; a light tint otherwise.
+        let fill: Color? = myAim ? (urgent ? red : Theme.seatSwiftUI(0)) : combo?.color
+        let solid: Color = fill ?? Theme.seatSwiftUI(0)
+        let filled = fill != nil
+        let iconColor: Color = filled ? Color.white : (theirAim ? Theme.seatSwiftUI(1) : Theme.ink)
+        let turnKey = "\(c.turnPly)-\(c.finished)"
+        let stateKey = "\(c.phase)-\(urgent)-\(combo?.chain ?? 0)-\(combo?.owner ?? -1)"
+        let pulseKey = "\(urgent ? seconds : 0)-\(combo?.chain ?? 0)"
+        let fromX: CGFloat = stacked || reduceMotion ? 0 : (mine ? -26 : 26)
+        let fromY: CGFloat = !stacked || reduceMotion ? 0 : (mine ? 14 : -14)
+        let insertion: AnyTransition = reduceMotion ? AnyTransition.opacity
+            : AnyTransition.offset(x: fromX, y: fromY).combined(with: .scale(scale: 0.85)).combined(with: .opacity)
         return ZStack {
             HStack(spacing: 7) {
                 Image(systemName: icon)
                     .font(.system(size: 13, weight: .heavy))
-                    .symbolEffect(.pulse, isActive: !myAim && !c.finished)
+                    .foregroundStyle(iconColor)
+                    .contentTransition(.symbolEffect(.replace))
+                    .symbolEffect(.bounce, value: combo?.chain ?? 0)
                 Text(text)
                     .font(.system(size: 13, weight: .heavy, design: .rounded))
-                    .contentTransition(.numericText())
+                    .monospacedDigit()
+                    .contentTransition(.numericText(countsDown: true))
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
                 if myAim {
-                    ProgressView(value: c.timeLeft, total: Double(c.setup.turnSeconds))
-                        .tint(Color.white)
-                        .frame(width: 64)
+                    TurnTimerBar(progress: c.timeLeft / Double(max(c.setup.turnSeconds, 1)))
+                        .frame(width: 56, height: 6)
+                        .transition(.opacity.combined(with: .scale(scale: 0.6, anchor: .leading)))
                 }
             }
-            .foregroundStyle(myAim ? Color.white : Theme.ink)
-            .padding(.horizontal, 12).padding(.vertical, 5)
-            .glassEffect(myAim ? .regular.tint(fill.opacity(0.9)) : .regular, in: .capsule)
+            .foregroundStyle(filled ? Color.white : Theme.ink)
+            .padding(.horizontal, 12).padding(.vertical, 6)
+            .glassEffect(filled ? .regular.tint(solid.opacity(0.9))
+                                : (theirAim ? .regular.tint(Theme.seatSwiftUI(1).opacity(0.16)) : .regular),
+                         in: .capsule)
             .background {
                 // Coloured glow behind the glass (a blurred sibling, not a shadow on the glass).
-                Capsule().fill(fill.opacity(myAim ? 0.4 : 0)).blur(radius: 6).offset(y: 3)
+                Capsule().fill(solid.opacity(filled ? 0.4 : 0)).blur(radius: 6).offset(y: 3)
             }
-            .id(key)
-            .transition(.asymmetric(insertion: AnyTransition.offset(x: mine ? -28 : 28)
-                                        .combined(with: .scale(scale: 0.85))
-                                        .combined(with: .opacity),
-                                    removal: .opacity))
+            .animation(GameMotion.fade, value: stateKey)
+            .animation(GameMotion.digits, value: seconds)
+            // A beat with each of the last three ticks, and as a chain grows.
+            .modifier(PopOnChange(trigger: pulseKey, amount: 0.07))
+            .id(turnKey)
+            .transition(.asymmetric(insertion: insertion,
+                                    removal: AnyTransition.opacity.animation(.easeOut(duration: 0.1))))
         }
-        .animation(.spring(response: 0.4, dampingFraction: 0.72), value: key)
-        .animation(.easeInOut(duration: 0.2), value: urgent)
-        .animation(.snappy, value: seconds)
+        .animation(GameMotion.bouncy, value: turnKey)
         .accessibilityElement(children: .combine)
     }
 
     // MARK: Overlays
 
+    /// Emote bubbles pop out next to the sender's card (mine on the left, the opponent's on the
+    /// right; at the top of the side column in the wide layout), and pop again for a repeat.
+    private var emoteLayer: some View {
+        GeometryReader { (geo: GeometryProxy) in
+            let wide = geo.size.width > geo.size.height * 1.15
+            ZStack(alignment: .top) {
+                if let e = c.emote {
+                    let mine = e.seat == me
+                    Text(e.text).font(.system(size: 50))
+                        .padding(12)
+                        .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(.white))
+                        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous)
+                            .strokeBorder(Theme.seatSwiftUI(mine ? 0 : 1), lineWidth: 4))
+                        .shadow(color: Theme.ink.opacity(0.2), radius: 8, x: 0, y: 4)
+                        .frame(maxWidth: .infinity, alignment: mine ? .leading : .trailing)
+                        .padding(.horizontal, 28)
+                        .padding(.top, wide ? 70 : 120)
+                        .id(c.emoteSerial)
+                        .transition(.asymmetric(
+                            insertion: AnyTransition.scale(scale: 0.4, anchor: mine ? .topLeading : .topTrailing)
+                                .combined(with: .opacity).animation(GameMotion.bouncy),
+                            removal: AnyTransition.scale(scale: 0.8).combined(with: .opacity).animation(GameMotion.exit)))
+                }
+            }
+            .frame(width: wide ? geo.size.width / 2 - 18 : geo.size.width, height: geo.size.height, alignment: .top)
+            .offset(x: wide ? geo.size.width / 2 + 18 : 0)
+            .animation(GameMotion.bouncy, value: c.emoteSerial)
+            .animation(GameMotion.fade, value: c.emote == nil)
+        }
+        .allowsHitTesting(false)
+    }
+
     private var resultLayer: some View {
-        ZStack {
-            if c.finished {
+        let visible: Bool = showResult && c.finished
+        return ZStack {
+            if visible {
                 Color.black.opacity(0.28).ignoresSafeArea()
                     .transition(.opacity)
                 resultCard
                     .transition(.opacity)
             }
         }
-        .animation(.easeInOut(duration: 0.3), value: c.finished)
+        .animation(GameMotion.fade, value: visible)
     }
 
     private var resultCard: some View {
@@ -358,7 +457,7 @@ struct VersusBoard: View {
                          crown: Catalog.shared.crown(of: c.sets[me]),
                          tint: Theme.seatSwiftUI(0),
                          resume: {
-                             withAnimation(.easeOut(duration: 0.2)) { showPause = false }
+                             withAnimation(GameMotion.fade) { showPause = false }
                              c.paused = false
                          },
                          leaveTitle: c.isOnline ? "认输并离开" : "返回菜单",
@@ -370,6 +469,25 @@ struct VersusBoard: View {
         c.leave()
         if c.isOnline { app.room = nil }
         app.popToRoot()
+    }
+}
+
+/// The aiming countdown inside the turn banner: a white bar that runs down smoothly (the clock is
+/// published in 0.1 s steps) and refills when the turn's clock does.
+private struct TurnTimerBar: View {
+    let progress: Double
+
+    var body: some View {
+        GeometryReader { (geo: GeometryProxy) in
+            let p: CGFloat = CGFloat(min(max(progress, 0), 1))
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color.white.opacity(0.32))
+                Capsule().fill(Color.white)
+                    .frame(width: max(geo.size.height, geo.size.width * p))
+            }
+        }
+        .animation(.linear(duration: 0.1), value: progress)
+        .accessibilityHidden(true)
     }
 }
 
@@ -387,8 +505,10 @@ private struct VersusControlBar: View {
         let set = c.sets[me]
         let first = c.useNext ? c.pieces[me][1] : c.pieces[me][0]
         let second = c.useNext ? c.pieces[me][0] : c.pieces[me][1]
+        let turn: Int = c.turnsLeft[me]
         let layout = vertical ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
-        let choiceLayout = vertical ? AnyLayout(VStackLayout(spacing: 4)) : AnyLayout(HStackLayout(spacing: 6))
+        // Side by side the two pieces sit on one baseline, so both captions line up.
+        let choiceLayout = vertical ? AnyLayout(VStackLayout(spacing: 4)) : AnyLayout(HStackLayout(alignment: .bottom, spacing: 6))
         let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
         return layout {
             // piece choice
@@ -397,7 +517,7 @@ private struct VersusControlBar: View {
                     VStack(spacing: 1) {
                         ZStack {
                             PieceView(tier: first, set: set, size: 42, seat: 0)
-                                .id("\(c.useNext)-\(first)")
+                                .id("\(turn)-\(c.useNext)-\(first)")
                                 .transition(.pieceSwap(scale: 0.5))
                         }
                         .frame(width: 42, height: 42)
@@ -406,27 +526,29 @@ private struct VersusControlBar: View {
                     Image(systemName: vertical ? "arrow.up.arrow.down" : "arrow.left.arrow.right")
                         .font(.system(size: 13, weight: .bold)).opacity(0.6)
                         .symbolEffect(.bounce, value: c.useNext)
+                        // Level with the pieces, not the captions.
+                        .padding(.bottom, vertical ? 0 : 22)
                     VStack(spacing: 1) {
                         ZStack {
                             PieceView(tier: second, set: set, size: 32, seat: 0)
                                 .opacity(0.8)
-                                .id("\(c.useNext)-\(second)")
+                                .id("\(turn)-\(c.useNext)-\(second)")
                                 .transition(.pieceSwap(scale: 0.5))
                         }
                         .frame(width: 32, height: 32)
                         Text("点我交换").font(.system(size: 10, weight: .bold, design: .rounded))
                     }
                 }
-                .animation(.spring(response: 0.32, dampingFraction: 0.58), value: c.useNext)
+                .animation(GameMotion.settle, value: "\(turn)-\(c.useNext)-\(first)-\(second)")
                 .foregroundStyle(Theme.ink)
                 .padding(.horizontal, 10).padding(.vertical, 6)
                 .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 18))
                 .overlay(shape.strokeBorder(Theme.seatSwiftUI(0).opacity(myTurn ? 0.7 : 0), lineWidth: 2))
-                .animation(.easeInOut(duration: 0.25), value: myTurn)
+                .opacity(myTurn ? 1 : 0.55)
+                .animation(GameMotion.fade, value: myTurn)
             }
             .buttonStyle(PressableStyle())
             .disabled(!myTurn)
-            .opacity(myTurn ? 1 : 0.55)
             .accessibilityLabel("交换要投的角色")
 
             if !vertical { Spacer(minLength: 0) }
@@ -436,6 +558,7 @@ private struct VersusControlBar: View {
                     Image(systemName: "face.smiling").font(.system(size: 20, weight: .bold)).foregroundStyle(Theme.ink)
                         .frame(width: 44, height: 44).glassEffect(.regular.interactive(), in: .circle)
                 }
+                .buttonStyle(PressableStyle())
                 .accessibilityLabel("发送表情")
                 .popover(isPresented: $showEmotes) { emotePicker.presentationCompactAdaptation(.popover) }
             }
@@ -443,6 +566,8 @@ private struct VersusControlBar: View {
         .padding(.bottom, 4)
     }
 
+    /// The meter count, then (full) the call. Ready (my turn): gold glass, a slow breathing glow
+    /// and the crown hopping now and then; it settles the moment the turn passes.
     private var heroButton: some View {
         let full = c.heroMeter[me] >= Match.heroMax
         let ready = full && c.canCallHero
@@ -451,22 +576,29 @@ private struct VersusControlBar: View {
         return Button { c.callHero() } label: {
             layout {
                 CharacterBadge(info: crown, size: vertical ? 44 : 34)
-                    .modifier(PopOnChange(trigger: ready, amount: 0.22, anchor: .bottom))
-                Text(full ? "主角登场!" : "\(c.heroMeter[me])/\(Match.heroMax)")
-                    .font(.system(size: 13, weight: .heavy, design: .rounded))
-                    .contentTransition(.numericText())
-                    .animation(.snappy, value: c.heroMeter[me])
+                    .modifier(ReadyHop(active: ready))
+                ZStack {
+                    if full {
+                        Text("主角登场!")
+                            .transition(.labelFlip)
+                    } else {
+                        Text("\(c.heroMeter[me])/\(Match.heroMax)")
+                            .monospacedDigit()
+                            .contentTransition(.numericText(value: Double(c.heroMeter[me])))
+                            .transition(.labelFlip)
+                    }
+                }
+                .font(.system(size: 13, weight: .heavy, design: .rounded))
+                .lineLimit(1)
+                .animation(GameMotion.digits, value: c.heroMeter[me])
             }
             .foregroundStyle(Theme.ink)
             .padding(.horizontal, 12).padding(.vertical, 8)
             .glassEffect(full ? .regular.tint(Color(hex: 0xFFD23F).opacity(0.55)).interactive() : .regular,
                          in: .rect(cornerRadius: 20))
-            .scaleEffect(ready ? 1.06 : 1)
-            // Keyed on `ready`: the pulse stops when the turn ends, even with the meter still full.
-            .animation(ready ? .easeInOut(duration: 0.55).repeatForever() : .default, value: ready)
-            // Outside the repeating animation, so the glow fades in and out once.
             .modifier(ReadyGlow(active: ready, cornerRadius: 20))
-            .animation(.easeInOut(duration: 0.25), value: ready)
+            .animation(GameMotion.snappy, value: full)
+            .animation(GameMotion.fade, value: ready)
         }
         .buttonStyle(PressableStyle())
         .disabled(!c.canCallHero)

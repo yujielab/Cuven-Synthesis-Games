@@ -219,8 +219,9 @@ struct CountUpText: View {
                     .foregroundStyle(color)
             }
         }
+        // Swells quickly as the count starts, then lands with a small bounce when it stops.
         .scaleEffect(animating ? 1.06 : 1)
-        .animation(.spring(response: 0.32, dampingFraction: 0.5), value: animating)
+        .animation(animating ? Theme.Motion.snappy : Theme.Motion.bouncy, value: animating)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(verbatim: String(value)))
         .onAppear {
@@ -372,6 +373,9 @@ struct ShineSweep: View {
 
 // MARK: - Motion helpers
 
+/// Entrance for menus, lists and grids: fades in while sliding up a little and growing from 96%.
+/// Each property has its own curve: the slide may follow through, but the scale is critically
+/// damped, so a card that holds a character never draws it above 100%.
 private struct AppearStagger: ViewModifier {
     let index: Int
     let step: Double
@@ -379,28 +383,78 @@ private struct AppearStagger: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
-        content
+        let delay: Double = Theme.Motion.cascade(index, step: step)
+        let still = shown || reduceMotion
+        return content
+            .scaleEffect(still ? 1 : 0.96, anchor: .top)
+            .animation(Theme.Motion.settle.delay(delay), value: shown)
+            .offset(y: still ? 0 : 16)
+            .animation(Theme.Motion.gentle.delay(delay), value: shown)
             .opacity(shown ? 1 : 0)
-            .offset(y: shown || reduceMotion ? 0 : 18)
-            .scaleEffect(shown || reduceMotion ? 1 : 0.97)
+            .animation((reduceMotion ? Theme.Motion.reduced : Theme.Motion.fadeIn).delay(delay), value: shown)
             .onAppear {
-                guard !shown else { return }
-                let delay = Double(max(index, 0)) * step
-                let animation: Animation = reduceMotion
-                    ? Animation.easeOut(duration: 0.2).delay(delay)
-                    : Animation.spring(response: 0.5, dampingFraction: 0.78).delay(delay)
-                withAnimation(animation) { shown = true }
+                if !shown { shown = true }
             }
     }
 }
 
+/// A pop-in for small non-character things (tags, digits, badges): from half size to full with
+/// a little overshoot. Reduce Motion: a plain fade.
+private struct PopIn: ViewModifier {
+    let delay: Double
+    @State private var shown = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content
+            .scaleEffect(shown || reduceMotion ? 1 : 0.5)
+            .opacity(shown ? 1 : 0)
+            .animation((reduceMotion ? Theme.Motion.reduced : Theme.Motion.bouncy).delay(delay), value: shown)
+            .onAppear {
+                if !shown { shown = true }
+            }
+    }
+}
+
+/// A short horizontal "no" shake (wrong code, full room) each time `trigger` changes, settling
+/// back to rest. Reduce Motion: no movement (the caller's haptic and colour still say it).
+private struct ErrorShake: ViewModifier {
+    let trigger: Int
+    @State private var dx: CGFloat = 0
+    @State private var run = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// Decaying swings, about 0.3 s in all.
+    private static let swings: [CGFloat] = [-11, 9, -6, 4, -2, 0]
+
+    func body(content: Content) -> some View {
+        content
+            .offset(x: dx)
+            .onChange(of: trigger) { _, _ in
+                guard !reduceMotion else { return }
+                run += 1
+                let mine = run
+                Task {
+                    for x in Self.swings {
+                        // A newer shake takes over from this one.
+                        guard run == mine else { return }
+                        withAnimation(.easeInOut(duration: 0.05)) { dx = x }
+                        try? await Task.sleep(for: .milliseconds(50))
+                    }
+                }
+            }
+    }
+}
+
+/// Press feedback for any view: a small springy shrink while a finger rests on it. Settles back
+/// without overshoot (the cards it is used on hold characters).
 private struct PressBounce: ViewModifier {
     @GestureState private var pressed = false
 
     func body(content: Content) -> some View {
         content
-            .scaleEffect(pressed ? 0.94 : 1)
-            .animation(.spring(response: 0.26, dampingFraction: 0.55), value: pressed)
+            .scaleEffect(pressed ? 0.97 : 1)
+            .animation(pressed ? Theme.Motion.press : Theme.Motion.settle, value: pressed)
             // A press-tracking gesture alongside the view's own gestures: it never claims the
             // touch, and a scroll (moving more than 14 pt) cancels it.
             .simultaneousGesture(
@@ -416,6 +470,17 @@ extension View {
     /// Fades and slides the view up on appear, delayed by `index * step` (for lists and menus).
     func appearStagger(index: Int, step: Double = 0.06) -> some View {
         modifier(AppearStagger(index: index, step: step))
+    }
+
+    /// Pops the view in after `delay` (half size to full, with a little overshoot). For tags,
+    /// digits and badges only: never on anything that holds a character.
+    func popIn(delay: Double = 0) -> some View {
+        modifier(PopIn(delay: delay))
+    }
+
+    /// Shakes the view side to side once each time `trigger` changes (an error "no").
+    func errorShake(trigger: Int) -> some View {
+        modifier(ErrorShake(trigger: trigger))
     }
 
     /// Springs the view down a little while a finger is on it (no haptic, no tap handling).

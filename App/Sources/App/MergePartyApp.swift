@@ -65,7 +65,7 @@ struct RootView: View {
         switch route {
         case .setPicker(let mode):
             SetPickerView(mode: mode)
-                .navigationTransition(.zoom(sourceID: ZoomID.mode(mode), in: zoom))
+                .modifier(ZoomFromHome(id: ZoomID.mode(mode), zoom: zoom))
         case .solo(let set, let daily):
             SoloGameView(set: set, daily: daily)
         case .versusAI(let set, let level):
@@ -76,12 +76,30 @@ struct RootView: View {
             OnlineGameView()
         case .album:
             AlbumView()
-                .navigationTransition(.zoom(sourceID: ZoomID.album, in: zoom))
+                .modifier(ZoomFromHome(id: ZoomID.album, zoom: zoom))
         case .settings:
             SettingsView()
-                .navigationTransition(.zoom(sourceID: ZoomID.settings, in: zoom))
+                .modifier(ZoomFromHome(id: ZoomID.settings, zoom: zoom))
         case .tutorial:
             TutorialView { app.path.removeLast() }
+        }
+    }
+}
+
+/// The zoom out of a home button, except with Reduce Motion (a big, fast scale: the standard
+/// push is calmer) and for CI screenshot launches (the screen is opened before home has drawn
+/// its buttons, so there is nothing to zoom out of).
+private struct ZoomFromHome: ViewModifier {
+    let id: String
+    let zoom: Namespace.ID
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if reduceMotion || DebugLaunch.screen != nil {
+            content
+        } else {
+            content.navigationTransition(.zoom(sourceID: id, in: zoom))
         }
     }
 }

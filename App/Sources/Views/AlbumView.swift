@@ -51,8 +51,10 @@ struct AlbumView: View {
     /// Characters collected since the album was last opened (taken once, when it opens).
     @State private var fresh: Set<Int> = []
     @State private var tookFresh = false
-    /// New arrivals get a small confetti burst when the album opens.
+    /// New arrivals get a small confetti burst once the album has zoomed open.
     @State private var celebrate = false
+    /// After the first tab switch the grid cascades in straight away (no wait for the header).
+    @State private var switchedSet = false
     @Namespace private var tabSpace
 
     var body: some View {
@@ -63,22 +65,22 @@ struct AlbumView: View {
                            startPoint: .top, endPoint: .center)
                 .ignoresSafeArea()
                 .allowsHitTesting(false)
-                .animation(.easeInOut(duration: 0.4), value: set)
+                .animation(Theme.Motion.fade, value: set)
             GeometryReader { geo in
                 if geo.size.width > geo.size.height * 1.15 {
                     // Wide screens: overview on the left, the grid on the right, the fold between.
                     HStack(alignment: .top, spacing: 40) {
                         ScrollView(.vertical, showsIndicators: false) {
                             VStack(spacing: 14) {
-                                header
-                                setTabs
-                                statsCard
+                                header.appearStagger(index: 0)
+                                setTabs.appearStagger(index: 1)
+                                statsCard.appearStagger(index: 2)
                             }
                             .padding(.vertical, 16)
                         }
                         .frame(maxWidth: 400)
                         ScrollView(.vertical, showsIndicators: false) {
-                            grid(columns: 3)
+                            grid(columns: 3, firstIndex: 1)
                                 .padding(.vertical, 16)
                         }
                         .frame(maxWidth: 400)
@@ -88,10 +90,10 @@ struct AlbumView: View {
                 } else {
                     ScrollView(.vertical, showsIndicators: false) {
                         VStack(spacing: 14) {
-                            header
-                            setTabs
-                            grid(columns: geo.size.width >= 560 ? 4 : 3)
-                            statsCard
+                            header.appearStagger(index: 0)
+                            setTabs.appearStagger(index: 1)
+                            grid(columns: geo.size.width >= 560 ? 4 : 3, firstIndex: 2)
+                            statsCard.appearStagger(index: 7)
                         }
                         .padding(20)
                         .frame(maxWidth: 640)
@@ -120,13 +122,22 @@ struct AlbumView: View {
     private func takeFresh() {
         guard !tookFresh else { return }
         tookFresh = true
-        set = app.profile.lastSet
-        fresh = AlbumSeen.takeUnseen(app.profile)
+        let arrivals = AlbumSeen.takeUnseen(app.profile)
         let newest: CharacterInfo? = Catalog.shared.characters
-            .filter { (c: CharacterInfo) -> Bool in fresh.contains(c.id) }
+            .filter { (c: CharacterInfo) -> Bool in arrivals.contains(c.id) }
             .max { (a: CharacterInfo, b: CharacterInfo) -> Bool in a.tier < b.tier }
-        if let newest {
-            set = newest.set
+        // Without animating: the tab highlight and wash would otherwise slide over from the
+        // default set while the screen zooms in.
+        var restore = Transaction()
+        restore.disablesAnimations = true
+        withTransaction(restore) {
+            fresh = arrivals
+            set = newest?.set ?? app.profile.lastSet
+        }
+        guard newest != nil else { return }
+        // The confetti and the haptic wait for the zoom to finish, so they land on a still screen.
+        Task {
+            try? await Task.sleep(for: .milliseconds(450))
             celebrate = true
             Haptics.shared.success()
         }
@@ -149,7 +160,8 @@ struct AlbumView: View {
         let all = Catalog.shared.characters
         let have = all.filter { (c: CharacterInfo) -> Bool in app.profile.isUnlocked(c) }.count
         return VStack(spacing: 6) {
-            HStack(spacing: 8) {
+            // On one baseline: the smaller "/ 36" sits on the line, not floating in the middle.
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text("图鉴")
                     .font(.system(size: 28, weight: .black, design: .rounded))
                 CountUpText(value: have, font: .system(size: 28, weight: .black, design: .rounded), color: Theme.ink)
@@ -171,7 +183,8 @@ struct AlbumView: View {
                     .background(Capsule().fill(LinearGradient(colors: [Color(hex: 0xFF6F91), Color(hex: 0xFF8A3D)],
                                                               startPoint: .leading, endPoint: .trailing)))
                     .shadow(color: Color(hex: 0xFF6F91).opacity(0.35), radius: 6, x: 0, y: 3)
-                    .transition(.scale.combined(with: .opacity))
+                    .popIn(delay: 0.45)
+                    .transition(AnyTransition.scale(scale: 0.6).combined(with: AnyTransition.opacity))
             }
         }
     }
@@ -184,7 +197,7 @@ struct AlbumView: View {
         }
         // Only the tabs animate a set change: the grid swaps at once and its cells cascade in,
         // so two grids never cross-fade over each other.
-        .animation(.spring(response: 0.35, dampingFraction: 0.8), value: set)
+        .animation(Theme.Motion.snappy, value: set)
     }
 
     /// One set: name, collection progress bar and count; the chosen tab is a raised white card.
@@ -198,6 +211,7 @@ struct AlbumView: View {
             guard set != s.id else { return }
             SoundEngine.shared.tap()
             Haptics.shared.select()
+            switchedSet = true
             set = s.id
         } label: {
             VStack(spacing: 5) {
@@ -228,7 +242,9 @@ struct AlbumView: View {
             }
             .overlay(alignment: .topTrailing) {
                 if hasNew {
-                    NewTag().offset(x: 4, y: -7)
+                    NewTag(delay: 0.4)
+                        .offset(x: 4, y: -7)
+                        .transition(AnyTransition.scale(scale: 0.4).combined(with: AnyTransition.opacity))
                 }
             }
         }
@@ -239,11 +255,17 @@ struct AlbumView: View {
 
     // MARK: Grid
 
-    private func grid(columns: Int) -> some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: columns), spacing: 10) {
+    /// The cells cascade in as a diagonal wave from the top-left corner (row + column), so a
+    /// whole row never pops at once. The first time they wait for the header (`firstIndex`); after
+    /// a tab switch they start straight away.
+    private func grid(columns: Int, firstIndex: Int) -> some View {
+        let base = switchedSet ? 0 : firstIndex
+        return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: columns), spacing: 10) {
             ForEach(1...12, id: \.self) { (tier: Int) in
                 if let c = Catalog.shared.character(set: set, tier: tier) {
-                    cell(c).appearStagger(index: tier - 1, step: 0.03)
+                    let wave = (tier - 1) / columns + (tier - 1) % columns
+                    cell(c, tagDelay: Theme.Motion.cascade(base + wave, step: 0.05) + 0.3)
+                        .appearStagger(index: base + wave, step: 0.05)
                 }
             }
         }
@@ -251,7 +273,8 @@ struct AlbumView: View {
         .id(set)
     }
 
-    private func cell(_ c: CharacterInfo) -> some View {
+    /// `tagDelay`: when the "新" tag pops, just after the cell itself has landed.
+    private func cell(_ c: CharacterInfo, tagDelay: Double) -> some View {
         let unlocked = app.profile.isUnlocked(c)
         let isNew = fresh.contains(c.id)
         let tierColor = Theme.tierSwiftUI(c.tier)
@@ -259,7 +282,7 @@ struct AlbumView: View {
             SoundEngine.shared.tap()
             Haptics.shared.select()
             if isNew {
-                withAnimation(.easeOut(duration: 0.2)) { _ = fresh.remove(c.id) }
+                withAnimation(Theme.Motion.snappy) { _ = fresh.remove(c.id) }
             }
             detail = c
         } label: {
@@ -284,7 +307,8 @@ struct AlbumView: View {
                     }
                     // In the label row, well clear of the picture.
                     if isNew {
-                        NewTag().transition(.scale.combined(with: .opacity))
+                        NewTag(delay: tagDelay)
+                            .transition(AnyTransition.scale(scale: 0.4).combined(with: AnyTransition.opacity))
                     }
                 }
             }
@@ -323,7 +347,7 @@ struct AlbumView: View {
             VStack(alignment: .leading, spacing: 10) {
                 Text("我的战绩")
                     .font(.system(size: 15, weight: .heavy, design: .rounded))
-                statRow(icon: "leaf.fill", tint: Color(hex: 0x5CC46B), label: "段位") {
+                statRow(icon: "leaf.fill", tint: Theme.leaf, label: "段位") {
                     Text(Rank.title(xp: p.xp))
                 }
                 statRow(icon: "star.fill", tint: Color(hex: 0x4CB6E8),
@@ -342,7 +366,7 @@ struct AlbumView: View {
                         Text("连")
                     }
                 }
-                statRow(icon: "crown.fill", tint: Color(hex: 0xF5B700), label: "主角登场") {
+                statRow(icon: "crown.fill", tint: Theme.gold, label: "主角登场") {
                     HStack(spacing: 2) {
                         CountUpText(value: p.heroesCalled, font: .system(size: 14, weight: .heavy, design: .rounded), color: Theme.ink)
                         Text("次")
@@ -370,8 +394,11 @@ struct AlbumView: View {
     }
 }
 
-/// Small "新" tag for characters collected since the album was last opened.
+/// Small "新" tag for characters collected since the album was last opened. Pops in (tilted, with
+/// a little overshoot) `delay` seconds after it appears, then stays still.
 private struct NewTag: View {
+    var delay: Double = 0
+
     var body: some View {
         Text("新")
             .font(.system(size: 11, weight: .black, design: .rounded))
@@ -382,18 +409,21 @@ private struct NewTag: View {
                                                       startPoint: .leading, endPoint: .trailing)))
             .shadow(color: Color(hex: 0xFF6F91).opacity(0.4), radius: 3, x: 0, y: 2)
             .rotationEffect(.degrees(-8))
+            .popIn(delay: delay)
             .accessibilityHidden(true)
     }
 }
 
 /// One character up close: its 3D figure (2D silhouette while locked), skill and counts. The
-/// arrows step through the rest of the set without closing the sheet.
+/// arrows step through the rest of the set without closing the sheet. The blocks cascade in as
+/// the sheet rises.
 struct AlbumDetail: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var current: CharacterInfo
     /// -1...1: how far the figure is slid out to the side (and faded). A step slides the old
     /// figure out, swaps while nothing is shown, then slides the new one in: only one figure at a
-    /// time, so two characters never overlap.
+    /// time, so two characters never overlap. The name and skill fade out and back with it.
     @State private var slide: CGFloat = 0
     @State private var stepping = false
 
@@ -405,12 +435,15 @@ struct AlbumDetail: View {
         let info = current
         let unlocked = app.profile.isUnlocked(info)
         let tint = Theme.setColor(info.set)
+        let shown = 1 - Double(abs(slide))
         ScrollView(.vertical, showsIndicators: false) {
             VStack(spacing: 14) {
                 stage(info, unlocked: unlocked)
                     .padding(.top, 18)
+                    .appearStagger(index: 1)
                 nameBlock(info, unlocked: unlocked, tint: tint)
-                    .opacity(1 - Double(abs(slide)) * 0.8)
+                    .opacity(shown)
+                    .appearStagger(index: 2)
                 if let skill = info.skillValue {
                     GlassCard(cornerRadius: 20) {
                         VStack(alignment: .leading, spacing: 8) {
@@ -423,11 +456,14 @@ struct AlbumDetail: View {
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
+                    .opacity(shown)
+                    .appearStagger(index: 3)
                 }
                 HStack(spacing: 12) {
-                    countTile("合成次数", value: app.profile.madeCount(info), icon: "wand.and.stars", tint: Color(hex: 0x5CC46B))
+                    countTile("合成次数", value: app.profile.madeCount(info), icon: "wand.and.stars", tint: Theme.leaf)
                     countTile("抢到次数", value: app.profile.trophyCount(info), icon: "hand.raised.fill", tint: Color(hex: 0xFF7A59))
                 }
+                .appearStagger(index: 4)
                 if unlocked && ARQuickLook.canShow(info) {
                     Button {
                         SoundEngine.shared.tap()
@@ -440,6 +476,7 @@ struct AlbumDetail: View {
                     }
                     .buttonStyle(.glass)
                     .padding(.top, 2)
+                    .appearStagger(index: 5)
                 }
             }
             .foregroundStyle(Theme.ink)
@@ -452,15 +489,17 @@ struct AlbumDetail: View {
             ZStack {
                 Theme.cream
                 LinearGradient(colors: [tint.opacity(0.32), tint.opacity(0)], startPoint: .top, endPoint: .center)
-                    .animation(.easeInOut(duration: 0.35), value: info.set)
+                    .animation(Theme.Motion.fade, value: info.set)
             }
             .ignoresSafeArea()
         }
     }
 
-    /// The figure between two step arrows; a new character slides in from the side it came from.
+    /// The figure between two step arrows; a new character slides in from the side it came from
+    /// (with Reduce Motion it only fades).
     private func stage(_ info: CharacterInfo, unlocked: Bool) -> some View {
-        HStack(spacing: 6) {
+        let travel: CGFloat = reduceMotion ? 0 : 70
+        return HStack(spacing: 6) {
             RoundIconButton(icon: "chevron.left", label: "上一个") { step(-1) }
             Group {
                 if unlocked {
@@ -469,10 +508,13 @@ struct AlbumDetail: View {
                     CharacterBadge(info: info, size: 150, locked: true)
                 }
             }
+            // The figure swaps at once while the stage is faded out (the step's own animation is
+            // for the skill card and counts): never a cross-fade of two characters.
+            .animation(nil, value: info.id)
             .frame(maxWidth: .infinity)
             .frame(height: 240)
-            .offset(x: slide * 70)
-            .scaleEffect(1 - abs(slide) * 0.12)
+            .offset(x: slide * travel)
+            .scaleEffect(reduceMotion ? 1 : 1 - abs(slide) * 0.12)
             .opacity(1 - Double(abs(slide)))
             RoundIconButton(icon: "chevron.right", label: "下一个") { step(1) }
         }
@@ -531,7 +573,9 @@ struct AlbumDetail: View {
         }
     }
 
-    /// Next / previous character of the same set, wrapping around.
+    /// Next / previous character of the same set, wrapping around: the old one leaves quickly,
+    /// the swap happens while nothing is shown (the skill card comes or goes and the counts move
+    /// smoothly), then the new one slides in and settles. The counts count to the new values.
     private func step(_ delta: Int) {
         guard !stepping else { return }
         let tier = (current.tier - 1 + delta + 12) % 12 + 1
@@ -539,15 +583,17 @@ struct AlbumDetail: View {
         stepping = true
         // "Next" leaves to the left and the new one comes in from the right; "previous" mirrors it.
         let out: CGFloat = delta > 0 ? -1 : 1
-        withAnimation(.easeIn(duration: 0.14)) { slide = out }
+        withAnimation(Theme.Motion.exit) { slide = out }
         Task {
-            try? await Task.sleep(for: .milliseconds(150))
+            try? await Task.sleep(for: .milliseconds(Int(Theme.Motion.quick * 1000) + 10))
             // Swapped while invisible, already on the side it enters from.
-            current = next
-            slide = -out
+            withAnimation(Theme.Motion.gentle) { current = next }
+            var jump = Transaction()
+            jump.disablesAnimations = true
+            withTransaction(jump) { slide = -out }
             // One frame later, so the slide-in starts from that side.
             try? await Task.sleep(for: .milliseconds(30))
-            withAnimation(.spring(response: 0.38, dampingFraction: 0.8)) { slide = 0 }
+            withAnimation(Theme.Motion.snappy) { slide = 0 }
             stepping = false
         }
     }

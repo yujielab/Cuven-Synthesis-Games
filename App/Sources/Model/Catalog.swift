@@ -163,6 +163,61 @@ enum Theme {
 
     static let gold = Color(hex: 0xF5B700)
     static let leaf = Color(hex: 0x5CC46B)
+    /// Status text on light surfaces: "ready / connected" green and "failed / offline" red
+    /// (darker than `leaf` and the seat red, so small text stays readable on cream and white).
+    static let success = Color(hex: 0x3E9B4F)
+    static let danger = Color(hex: 0xD93A3A)
+
+    // MARK: Motion
+
+    /// The app's shared motion vocabulary. Menus and components pick from these few springs and
+    /// timings, so every screen moves alike. Rule of thumb: `snappy` for small state changes,
+    /// `bouncy` for things that pop (tags, digits, icons), `gentle` for entrances and big
+    /// surfaces, `settle` for any scale change on something that holds a character (it never
+    /// overshoots, so no character is ever drawn above 100%).
+    enum Motion {
+        /// Short: a press, a colour flip, something leaving.
+        static let quick: Double = 0.16
+        /// Most state changes.
+        static let standard: Double = 0.3
+        /// Entrances and big layout changes.
+        static let slow: Double = 0.55
+        /// Delay between neighbours in a cascade (menus, lists, grids).
+        static let stagger: Double = 0.06
+
+        /// Firm and quick with barely any overshoot: selection highlights, tabs, chips, toggles.
+        static let snappy: Animation = .spring(response: 0.3, dampingFraction: 0.82)
+        /// Lively, with a visible overshoot: tags, digits, badges, icons. Never use it on the
+        /// scale of anything that holds a character.
+        static let bouncy: Animation = .spring(response: 0.42, dampingFraction: 0.6)
+        /// Soft and unhurried: entrances, page content, cards opening and closing.
+        static let gentle: Animation = .spring(response: 0.55, dampingFraction: 0.86)
+        /// Critically damped (no overshoot at all): scale changes on characters and on cards
+        /// that hold them.
+        static let settle: Animation = .spring(response: 0.42, dampingFraction: 1)
+        /// Finger down: fast and firm.
+        static let press: Animation = .spring(response: 0.16, dampingFraction: 0.9)
+        /// Finger up: springs back with a little follow-through.
+        static let release: Animation = .spring(response: 0.34, dampingFraction: 0.58)
+        /// Colour, wash and opacity changes.
+        static let fade: Animation = .easeInOut(duration: standard)
+        /// Fading something in as it arrives.
+        static let fadeIn: Animation = .easeOut(duration: standard)
+        /// Something leaving ahead of what replaces it, so the two never overlap for long.
+        static let exit: Animation = .easeIn(duration: quick)
+        /// Content swapped out in place (a list, a step): gone almost at once, before the new
+        /// content fades in over the same spot.
+        static let vanish: Animation = .easeOut(duration: 0.1)
+        /// Meters filling up (no overshoot, so a full bar never pokes past its track).
+        static let fill: Animation = .spring(response: 0.45, dampingFraction: 1)
+        /// Reduce Motion stand-in for any movement: a short plain cross-fade.
+        static let reduced: Animation = .easeOut(duration: 0.2)
+
+        /// The delay of item `index` in a cascade, capped so long lists never keep anyone waiting.
+        static func cascade(_ index: Int, step: Double = stagger, cap: Int = 12) -> Double {
+            Double(min(max(index, 0), cap)) * step
+        }
+    }
 
     /// The app's rounded type at a fixed size.
     static func rounded(_ size: CGFloat, _ weight: Font.Weight = .bold) -> Font {

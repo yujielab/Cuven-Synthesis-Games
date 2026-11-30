@@ -43,6 +43,11 @@ final class VersusController: JarSceneDriver {
     private(set) var lead: Int?
     /// Latest emote bubble to show (seat + emoji).
     private(set) var emote: (seat: Int, text: String)?
+    /// Counts emotes, so the same emoji sent twice pops a fresh bubble.
+    private(set) var emoteSerial = 0
+    /// The ply whose turn the HUD shows (changes once per turn, also for a bonus turn of the
+    /// same seat), so the turn banner can announce each new turn.
+    private(set) var turnPly = 0
     static let emotes = ["👋", "😆", "😭", "😤", "👍", "🙏"]
     /// The 3D hero entrance over the jar while it plays (either seat).
     private(set) var heroShowcase: HeroShowcase?
@@ -139,6 +144,7 @@ final class VersusController: JarSceneDriver {
         refreshHUD()
         guard !finished else { return }
         begunPly = match.ply
+        if turnPly != match.ply { turnPly = match.ply }
         turnClock = Double(match.setup.turnSeconds)
         timeLeft = turnClock
         lastTickSecond = 99
@@ -221,8 +227,11 @@ final class VersusController: JarSceneDriver {
             if comboClock <= 0 { combo = nil }
         }
         guard !paused, !finished else { return }
-        // A card covers the HUD (turn banner and countdown): none starts while I aim.
-        let card = discoveries.tick(dt, startNew: !isMyTurn)
+        // A card covers the HUD (turn banner and countdown): none starts while I aim, and one
+        // still up when my turn begins leaves at once (shown again later if it was cut short).
+        // None starts during a hero entrance either, so the two never play on top of each other.
+        if isMyTurn && discovery != nil { discoveries.interrupt() }
+        let card = discoveries.tick(dt, startNew: !isMyTurn && heroShowcase == nil)
         if card?.id != discovery?.id { discovery = card }
     }
 
@@ -262,6 +271,8 @@ final class VersusController: JarSceneDriver {
             if sec <= 3 && sec != lastTickSecond && sec > 0 {
                 lastTickSecond = sec
                 SoundEngine.shared.tick()
+                // A light tap with each of the last three ticks (the banner pulses with it).
+                if app?.settings.gentle != true { Haptics.shared.select() }
             }
             if turnClock <= 0 { jarRelease(x: aimX) }
             if let c = client {
@@ -650,6 +661,7 @@ final class VersusController: JarSceneDriver {
     private func showEmote(seat: Int, id: Int) {
         guard id >= 0 && id < Self.emotes.count else { return }
         emote = (seat, Self.emotes[id])
+        emoteSerial += 1
         emoteClock = 2.2
         SoundEngine.shared.tap()
     }

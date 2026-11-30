@@ -114,7 +114,8 @@ struct MeterBar: View {
             }
         }
         .frame(height: height)
-        .animation(.spring(duration: 0.35), value: value)
+        .animation(Theme.Motion.fill, value: value)
+        .animation(Theme.Motion.fade, value: glowing)
     }
 
     /// A soft white band sliding left to right every 1.6 s.
@@ -228,6 +229,9 @@ struct BigButton: View {
     var subtitle: String? = nil
     var icon: String
     var tint: Color
+    /// When the shine sweeps across after the button appears; nil picks a delay from the title.
+    /// Screens that stack buttons pass delays in reading order, after their entrance has landed.
+    var shineDelay: Double? = nil
     var action: () -> Void
     @State private var bounces = 0
 
@@ -270,32 +274,46 @@ struct BigButton: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 11)
             .frame(maxWidth: .infinity)
-            .shineOnce(RoundedRectangle(cornerRadius: 22, style: .continuous), delay: shineDelay)
+            .shineOnce(RoundedRectangle(cornerRadius: 22, style: .continuous), delay: shineDelay ?? fallbackShineDelay)
         }
         .buttonStyle(ChunkyButtonStyle(tint: tint))
     }
 
     /// Buttons stacked together shine one after another rather than all at once.
-    private var shineDelay: Double {
+    private var fallbackShineDelay: Double {
         let sum = title.unicodeScalars.reduce(0) { (acc: Int, s: Unicode.Scalar) -> Int in acc + Int(s.value) }
-        return 0.35 + Double(sum % 4) * 0.18
+        return 0.45 + Double(sum % 4) * 0.15
     }
 }
 
 /// A raised, candy-like button: gradient face with gloss and a hairline highlight over a darker
-/// lip; the face sinks into the lip (and brightens a touch) while pressed, with a selection
-/// haptic on touch-down. Non-glass, so it can brighten without a filter.
+/// lip. Pressed, the face sinks almost all the way into the lip (fast, no overshoot) and brightens
+/// a touch, with a selection haptic on touch-down; released, it springs back up with a little
+/// follow-through. Disabled, it greys out. Non-glass, so it can brighten without a filter.
 struct ChunkyButtonStyle: ButtonStyle {
     var tint: Color
     var cornerRadius: CGFloat = 22
     var depth: CGFloat = 5
 
     func makeBody(configuration: Configuration) -> some View {
-        let pressed = configuration.isPressed
+        ChunkyButtonBody(label: configuration.label, pressed: configuration.isPressed,
+                         tint: tint, cornerRadius: cornerRadius, depth: depth)
+    }
+}
+
+private struct ChunkyButtonBody: View {
+    let label: ButtonStyleConfiguration.Label
+    let pressed: Bool
+    let tint: Color
+    let cornerRadius: CGFloat
+    let depth: CGFloat
+    @Environment(\.isEnabled) private var isEnabled
+
+    var body: some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         let top = tint.mix(with: .white, by: pressed ? 0.3 : 0.2)
         let bottom = tint.mix(with: .black, by: 0.05)
-        return configuration.label
+        return label
             .background {
                 shape
                     .fill(LinearGradient(colors: [top, tint, bottom], startPoint: .top, endPoint: .bottom))
@@ -307,31 +325,42 @@ struct ChunkyButtonStyle: ButtonStyle {
                     }
                     .overlay(shape.strokeBorder(Color.white.opacity(0.35), lineWidth: 1))
             }
-            .scaleEffect(pressed ? 0.985 : 1)
-            .offset(y: pressed ? depth * 0.7 : 0)
+            // The face moves straight down into the lip (no shrink, so the lip never shows at
+            // the sides), leaving a sliver of the lip visible.
+            .offset(y: pressed ? depth * 0.8 : 0)
             .padding(.bottom, depth)
             .background {
                 shape
                     .fill(tint.mix(with: .black, by: 0.24))
                     .padding(.top, depth)
-                    .shadow(color: tint.opacity(pressed ? 0.18 : 0.38), radius: pressed ? 4 : 10, x: 0, y: pressed ? 2 : 6)
+                    .shadow(color: tint.opacity(pressed ? 0.16 : 0.38), radius: pressed ? 3 : 10, x: 0, y: pressed ? 1 : 6)
             }
-            .animation(.spring(response: 0.22, dampingFraction: 0.6), value: pressed)
+            .animation(pressed ? Theme.Motion.press : Theme.Motion.release, value: pressed)
+            .saturation(isEnabled ? 1 : 0.3)
+            .opacity(isEnabled ? 1 : 0.72)
+            .animation(Theme.Motion.fade, value: isEnabled)
             .onChange(of: pressed) { _, isDown in
                 if isDown { Haptics.shared.select() }
             }
     }
 }
 
-/// Press feedback for glass cards and icon buttons: a springy shrink and a 1 pt sink. (No
-/// brightness filter: a filter would render Liquid Glass offscreen and flatten it, and
-/// interactive glass already lights up under the finger.)
+/// Press feedback for glass cards and icon buttons: a quick shrink and a 1.5 pt sink. The shrink
+/// releases critically damped (cards and album cells hold characters, which must never be drawn
+/// above 100%); the sink springs back with a little follow-through. (No brightness filter: a
+/// filter would render Liquid Glass offscreen and flatten it, and interactive glass already
+/// lights up under the finger.)
 struct PressableStyle: ButtonStyle {
+    /// How far it shrinks while pressed: wide cards want less than small icons.
+    var scale: CGFloat = 0.95
+
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .scaleEffect(configuration.isPressed ? 0.95 : 1)
-            .offset(y: configuration.isPressed ? 1 : 0)
-            .animation(.spring(response: 0.26, dampingFraction: 0.58), value: configuration.isPressed)
+        let pressed = configuration.isPressed
+        return configuration.label
+            .scaleEffect(pressed ? scale : 1)
+            .animation(pressed ? Theme.Motion.press : Theme.Motion.settle, value: pressed)
+            .offset(y: pressed ? 1.5 : 0)
+            .animation(pressed ? Theme.Motion.press : Theme.Motion.release, value: pressed)
     }
 }
 
@@ -414,23 +443,27 @@ struct ToastView: View {
         }
         .padding(.horizontal, 16)
         .accessibilityElement(children: .combine)
-        .transition(Self.entrance)
+        .transition(reduceMotion ? AnyTransition.opacity : Self.entrance)
         .onAppear {
             if reduceMotion {
                 popped = true
             } else {
-                withAnimation(.spring(response: 0.45, dampingFraction: 0.5).delay(0.1)) { popped = true }
+                // The icon pops once the banner has nearly landed.
+                withAnimation(Theme.Motion.bouncy.delay(0.12)) { popped = true }
             }
         }
     }
 
-    /// Drops in from the top with a little overshoot; leaves by shrinking and fading.
+    /// Drops in from the top with a little overshoot; leaves quickly by shrinking and fading, so a
+    /// banner that replaces another never sits on top of it for long.
     private static var entrance: AnyTransition {
         AnyTransition.asymmetric(
             insertion: AnyTransition.move(edge: .top)
                 .combined(with: AnyTransition.scale(scale: 0.7, anchor: .top))
                 .combined(with: AnyTransition.opacity),
-            removal: AnyTransition.scale(scale: 0.9).combined(with: AnyTransition.opacity))
+            removal: AnyTransition.scale(scale: 0.9)
+                .combined(with: AnyTransition.opacity)
+                .animation(Theme.Motion.exit))
     }
 
     /// Picks a symbol from the message (toasts carry only title, detail and tint).
@@ -507,7 +540,7 @@ struct GameLayout<Top: View, Bottom: View, Side: View>: View {
         .frame(width: wide ? size.width / 2 - 18 : size.width)
         .offset(x: wide ? size.width / 2 + 18 : 0)
         .padding(.top, wide ? 20 : toastTop)
-        .animation(.spring(response: 0.42, dampingFraction: 0.7), value: toast)
+        .animation(Theme.Motion.bouncy, value: toast)
         .allowsHitTesting(false)
     }
 

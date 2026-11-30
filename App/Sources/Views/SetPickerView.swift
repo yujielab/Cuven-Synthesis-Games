@@ -10,6 +10,15 @@ struct SetPickerView: View {
     @State private var level: AILevel = .normal
     /// The set whose tier ladder is running its little wave (just selected).
     @State private var wave: String?
+    /// Sets whose 3D crown has already greeted the player with its own hop and turn (a figure
+    /// does that once); choosing such a set again gives its crown a small 2D hop instead.
+    @State private var greeted: Set<String> = []
+    /// The crown doing its 2D hop, and where it is in it: 0 rest, 1 crouch, 2 up.
+    @State private var hopSet: String?
+    @State private var hopPhase = 0
+    /// Times each difficulty was chosen: its icon bounces on its own count, so only the newly
+    /// chosen chip moves (not the one losing the selection).
+    @State private var levelPicks: [AILevel: Int] = [:]
     @Namespace private var levelSpace
 
     var body: some View {
@@ -20,7 +29,7 @@ struct SetPickerView: View {
                            startPoint: .top, endPoint: .center)
                 .ignoresSafeArea()
                 .allowsHitTesting(false)
-                .animation(.easeInOut(duration: 0.45), value: selected)
+                .animation(Theme.Motion.fade, value: selected)
             GeometryReader { geo in
                 if geo.size.width > geo.size.height * 1.15 {
                     wideLayout(geo.size)
@@ -32,8 +41,16 @@ struct SetPickerView: View {
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
-            selected = app.profile.lastSet
-            level = AILevel(rawValue: app.profile.lastAILevel) ?? .normal
+            // Restore the last choices without animating: the wash and the highlight would
+            // otherwise visibly slide over from the default set while the screen zooms in.
+            var restore = Transaction()
+            restore.disablesAnimations = true
+            withTransaction(restore) {
+                selected = app.profile.lastSet
+                level = AILevel(rawValue: app.profile.lastAILevel) ?? .normal
+            }
+            // Its crown says hello with its own 3D hop once it has loaded.
+            greeted.insert(app.profile.lastSet)
         }
     }
 
@@ -48,17 +65,19 @@ struct SetPickerView: View {
                 ForEach(Catalog.shared.sets.indices, id: \.self) { (index: Int) in
                     let set = Catalog.shared.sets[index]
                     setCard(set, showSkills: selected == set.id)
-                        .appearStagger(index: index + 1, step: 0.08)
+                        .appearStagger(index: index + 1)
                 }
                 if mode == .solo {
-                    dailyButton.appearStagger(index: 4, step: 0.08)
+                    dailyButton(shine: 0.95).appearStagger(index: 4)
                 }
             }
             .padding(20)
             .frame(maxWidth: 600)
             .frame(maxWidth: .infinity)
         }
-        .safeAreaInset(edge: .bottom) { startBar }
+        .safeAreaInset(edge: .bottom) {
+            startBar.appearStagger(index: mode == .solo ? 5 : 4)
+        }
     }
 
     /// Wide screens (iPhone Duo inner display, landscape): the chosen set's skills and the start
@@ -66,12 +85,13 @@ struct SetPickerView: View {
     private func wideLayout(_ size: CGSize) -> some View {
         HStack(alignment: .top, spacing: 40) {
             VStack(spacing: 12) {
-                heading
+                heading.appearStagger(index: 0)
                 ScrollView(.vertical, showsIndicators: false) {
                     skillsPanel(selected)
                 }
                 .scrollBounceBehavior(.basedOnSize)
-                startControls
+                .appearStagger(index: 1)
+                startControls.appearStagger(index: 2)
             }
             .padding(.vertical, 12)
             .frame(maxWidth: 400)
@@ -79,10 +99,10 @@ struct SetPickerView: View {
                 VStack(spacing: 12) {
                     ForEach(Catalog.shared.sets.indices, id: \.self) { (index: Int) in
                         setCard(Catalog.shared.sets[index], showSkills: false)
-                            .appearStagger(index: index, step: 0.08)
+                            .appearStagger(index: index + 1)
                     }
                     if mode == .solo {
-                        dailyButton.appearStagger(index: 3, step: 0.08)
+                        dailyButton(shine: 0.95).appearStagger(index: 4)
                     }
                 }
                 .padding(.vertical, 12)
@@ -139,7 +159,7 @@ struct SetPickerView: View {
             }
             BigButton(title: startTitle,
                       subtitle: "\(Theme.setEmoji(selected)) \(Catalog.shared.set(selected)?.name ?? "")",
-                      icon: "play.fill", tint: Theme.accent) { start() }
+                      icon: "play.fill", tint: Theme.accent, shineDelay: 0.8) { start() }
         }
     }
 
@@ -152,18 +172,19 @@ struct SetPickerView: View {
                     guard level != l else { return }
                     SoundEngine.shared.tap()
                     Haptics.shared.select()
-                    withAnimation(.spring(response: 0.32, dampingFraction: 0.75)) { level = l }
+                    levelPicks[l, default: 0] += 1
+                    withAnimation(Theme.Motion.snappy) { level = l }
                 } label: {
                     HStack(spacing: 5) {
                         Image(systemName: levelIcon(l))
                             .font(.system(size: 13, weight: .bold))
-                            .symbolEffect(.bounce, value: on)
+                            .symbolEffect(.bounce, value: levelPicks[l, default: 0])
                         Text(l.title)
                             .font(.system(size: 15, weight: .heavy, design: .rounded))
                     }
                     .foregroundStyle(on ? Color.white : Theme.ink.opacity(0.75))
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 9)
+                    .frame(maxWidth: .infinity, minHeight: 40)
+                    .contentShape(Capsule())
                     .background {
                         if on {
                             Capsule()
@@ -198,12 +219,12 @@ struct SetPickerView: View {
         }
     }
 
-    private var dailyButton: some View {
+    private func dailyButton(shine: Double) -> some View {
         let day = Daily.dayKey()
         let dset = Daily.set(day)
         return BigButton(title: "每日挑战",
                          subtitle: "今天全员同一副牌 · \(Catalog.shared.set(dset)?.name ?? "") · 今日最高 \(app.profile.dailyBest[day] ?? 0)",
-                         icon: "calendar", tint: Color(hex: 0x5CC46B)) {
+                         icon: "calendar", tint: Theme.leaf, shineDelay: shine) {
             app.open(.solo(set: dset, daily: true))
         }
     }
@@ -263,17 +284,45 @@ struct SetPickerView: View {
         }
     }
 
+    /// Choosing a set: the card opens (gentle, as it changes the layout), its check mark draws
+    /// in, a wave runs along its tier ladder and its crown hops.
     private func choose(_ id: String) {
         guard selected != id else { return }
         SoundEngine.shared.tap()
         Haptics.shared.select()
-        withAnimation(.spring(response: 0.42, dampingFraction: 0.82)) { selected = id }
+        withAnimation(Theme.Motion.gentle) { selected = id }
         guard !reduceMotion else { return }
         // A little wave runs along the chosen set's tier ladder.
         wave = id
         Task {
             try? await Task.sleep(for: .milliseconds(220))
             if wave == id { wave = nil }
+        }
+        // The first time, the 3D crown hops and turns by itself (`celebrate` turns on with the
+        // selection); after that it gets a small 2D hop.
+        if greeted.contains(id) {
+            hopCrown(id)
+        } else {
+            greeted.insert(id)
+        }
+    }
+
+    /// Crouch (anticipation), spring up, land with a little bounce. Only moves and squashes the
+    /// figure: it is never scaled up.
+    private func hopCrown(_ id: String) {
+        Task {
+            withAnimation(.easeOut(duration: 0.08)) {
+                hopSet = id
+                hopPhase = 1
+            }
+            try? await Task.sleep(for: .milliseconds(80))
+            guard hopSet == id else { return }
+            withAnimation(.spring(response: 0.2, dampingFraction: 0.9)) { hopPhase = 2 }
+            try? await Task.sleep(for: .milliseconds(170))
+            guard hopSet == id else { return }
+            withAnimation(Theme.Motion.bouncy) { hopPhase = 0 }
+            try? await Task.sleep(for: .milliseconds(450))
+            if hopSet == id && hopPhase == 0 { hopSet = nil }
         }
     }
 
@@ -294,11 +343,14 @@ struct SetPickerView: View {
         let members = Catalog.shared.characters.filter { (c: CharacterInfo) -> Bool in c.set == set.id }
         let have = members.filter { (c: CharacterInfo) -> Bool in app.profile.isUnlocked(c) }.count
         let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
+        let hop = hopSet == set.id ? hopPhase : 0
         return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 12) {
                 if let crown {
-                    Character3DView(crown, interactive: true, autoSpin: true)
+                    Character3DView(crown, interactive: true, autoSpin: true, celebrate: isOn)
                         .frame(width: 84, height: 84)
+                        .scaleEffect(x: 1, y: hop == 1 ? 0.93 : 1, anchor: .bottom)
+                        .offset(y: hop == 2 ? -9 : 0)
                 }
                 VStack(alignment: .leading, spacing: 4) {
                     Text("\(Theme.setEmoji(set.id)) \(set.name)")
@@ -317,14 +369,19 @@ struct SetPickerView: View {
                 Image(systemName: isOn ? "checkmark.circle.fill" : "circle")
                     .font(.system(size: 26, weight: .bold))
                     .foregroundStyle(isOn ? tint : Theme.ink.opacity(0.25))
+                    // Related symbols: the ring stays and the tick draws itself in (and back out).
                     .contentTransition(.symbolEffect(.replace))
                     .accessibilityHidden(true)
             }
             tierLadder(set.id)
             if showSkills {
-                // Fades in where it sits: sliding would carry its badges over the tier ladder's.
+                // Fades in where it sits once the card has mostly opened (sliding would carry its
+                // badges over the tier ladder's), and leaves at once, before the card closes
+                // over it, so it never spills onto the next card.
                 skillList(skillCharacters(set.id))
-                    .transition(.opacity)
+                    .transition(.asymmetric(
+                        insertion: AnyTransition.opacity.animation(Theme.Motion.fadeIn.delay(0.14)),
+                        removal: AnyTransition.opacity.animation(Theme.Motion.vanish)))
             }
         }
         .foregroundStyle(Theme.ink)
@@ -421,7 +478,15 @@ struct SetPickerView: View {
                     Text("\(Theme.setShortName(set)) · 技能")
                 }
                 .font(.system(size: 16, weight: .heavy, design: .rounded))
-                skillList(skillCharacters(set))
+                // Another set: the old list leaves quickly, then the new one fades in over the
+                // same spot (a ZStack, so the two never stack up or show through each other).
+                ZStack(alignment: .topLeading) {
+                    skillList(skillCharacters(set))
+                        .id(set)
+                        .transition(.asymmetric(
+                            insertion: AnyTransition.opacity.animation(Theme.Motion.fadeIn.delay(0.1)),
+                            removal: AnyTransition.opacity.animation(Theme.Motion.vanish)))
+                }
             }
             .foregroundStyle(Theme.ink)
         }

@@ -92,7 +92,8 @@ final class SoloController: JarSceneDriver {
 
     func restart() {
         clearSave()
-        game = SoloGame(set: set, seed: daily ? Daily.seed() : UInt64.random(in: 1...UInt64.max))
+        // Same jar as the scene: a run saved before the bigger solo characters resumed at its old size.
+        game = SoloGame(set: set, seed: daily ? Daily.seed() : UInt64.random(in: 1...UInt64.max), config: scene.config)
         scene.reset()
         isOver = false
         newRecord = false
@@ -177,7 +178,8 @@ final class SoloController: JarSceneDriver {
     }
 
     /// HUD extras: the hero layer and combo flash run on (also while paused or over, so they
-    /// always clear); discovery cards wait while paused.
+    /// always clear); discovery cards wait while paused. A new card waits for a hero entrance
+    /// to finish, so the two big moments play one after the other instead of on top of each other.
     private func tickPresentation(_ dt: Double) {
         if heroShowcase != nil {
             showcaseClock -= dt
@@ -188,7 +190,7 @@ final class SoloController: JarSceneDriver {
             if comboClock <= 0 { combo = nil }
         }
         guard !paused, !isOver else { return }
-        let card = discoveries.tick(dt)
+        let card = discoveries.tick(dt, startNew: heroShowcase == nil)
         if card?.id != discovery?.id { discovery = card }
     }
 
@@ -210,6 +212,9 @@ final class SoloController: JarSceneDriver {
         if game.drop(at: x) != nil {
             SoundEngine.shared.drop()
             Haptics.shared.select()
+            // The HUD keys its piece previews on the drop count: publish it with the new pieces,
+            // so a preview never shows the new character for a frame before its swap starts.
+            if drops != game.drops { drops = game.drops }
             refreshHeld()
             if game.drops % 3 == 0 { save() }
         }

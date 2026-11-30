@@ -14,34 +14,56 @@ import UIKit
 ///   never touch or overlap, even while they turn or hop.
 /// - `interactive`: a horizontal drag spins the figures (with inertia; the idle motion resumes about
 ///   1.5 s later) and tapping a figure makes it hop.
-/// - `celebrate`: every figure hops once shortly after it appears (victory card).
+/// - `celebrate`: every figure hops once shortly after it appears (victory card), `celebrateDelay`
+///   seconds after the 3D figure is ready (at least 0.25 s, so it takes off only once the picture
+///   has faded; a lineup hops left to right, 0.16 s apart), so a caller can time the hop to its own
+///   entrance.
 /// - `lowPower`: 30 fps with lighter antialiasing, for a figure that stays on screen beside the
 ///   running game (the in-game mascot).
-/// - While a model loads, or if one is missing or fails to load, the 2D pictures are shown instead.
+/// - While a model loads, or if one is missing or fails to load, the 2D pictures are shown instead;
+///   the 3D figure fades in over them and the pictures fade out just behind it.
+/// - A hop: a short crouch (anticipation), a ballistic arc with a full turn (thinner at take-off
+///   and touchdown, round at the top), then a landing squash that wobbles back to rest. The figure
+///   is squashed and thinned but never drawn larger than its size at rest.
 struct Character3DView: View {
     private let characters: [CharacterInfo]
     private let interactive: Bool
     private let autoSpin: Bool
     private let celebrate: Bool
+    private let celebrateDelay: Double
     private let lowPower: Bool
 
     init(_ characters: [CharacterInfo], interactive: Bool = true, autoSpin: Bool = true, celebrate: Bool = false,
-         lowPower: Bool = false) {
+         celebrateDelay: Double = 0.35, lowPower: Bool = false) {
         self.characters = characters
         self.interactive = interactive
         self.autoSpin = autoSpin
         self.celebrate = celebrate
+        self.celebrateDelay = max(0, celebrateDelay)
         self.lowPower = lowPower
     }
 
     init(_ info: CharacterInfo, interactive: Bool = true, autoSpin: Bool = true, celebrate: Bool = false,
-         lowPower: Bool = false) {
-        self.init([info], interactive: interactive, autoSpin: autoSpin, celebrate: celebrate, lowPower: lowPower)
+         celebrateDelay: Double = 0.35, lowPower: Bool = false) {
+        self.init([info], interactive: interactive, autoSpin: autoSpin, celebrate: celebrate,
+                  celebrateDelay: celebrateDelay, lowPower: lowPower)
+    }
+
+    /// Imports the characters' models in the background ahead of a big moment (a hero entrance,
+    /// the result card), so their figure is ready the moment it appears instead of after a load.
+    static func preload(_ characters: [CharacterInfo]) {
+        let missing: [CharacterInfo] = characters.filter { (info: CharacterInfo) -> Bool in
+            !FigureLibrary.hasLoaded([info])
+        }
+        guard !missing.isEmpty else { return }
+        Task {
+            await FigureLibrary.preload(missing)
+        }
     }
 
     var body: some View {
         FigureStageView(characters: characters, interactive: interactive, autoSpin: autoSpin, celebrate: celebrate,
-                        lowPower: lowPower)
+                        celebrateDelay: celebrateDelay, lowPower: lowPower)
             // Other characters make a new stage: a fresh scene and a fresh loading state.
             .id(characters.map { (info: CharacterInfo) -> Int in info.id })
             .accessibilityElement(children: .ignore)
@@ -76,48 +98,59 @@ private struct FigureStageView: View {
     let interactive: Bool
     let autoSpin: Bool
     let celebrate: Bool
+    let celebrateDelay: Double
     let lowPower: Bool
 
     /// SceneKit has drawn its first frames: the 2D pictures fade out.
     @State private var ready = false
     /// The SceneKit view is created a moment after the stage appears, so the first frames always
-    /// show the 2D pictures (SceneKit's first start-up in a process can take a while).
+    /// show the 2D pictures (SceneKit's first start-up in a process can take a while) and the
+    /// caller's entrance animation starts without a hitch.
     @State private var armed = false
     /// Rendering only runs while the view is on screen.
     @State private var onScreen = false
 
-    init(characters: [CharacterInfo], interactive: Bool, autoSpin: Bool, celebrate: Bool, lowPower: Bool) {
+    init(characters: [CharacterInfo], interactive: Bool, autoSpin: Bool, celebrate: Bool, celebrateDelay: Double,
+         lowPower: Bool) {
         self.characters = characters
         self.interactive = interactive
         self.autoSpin = autoSpin
         self.celebrate = celebrate
+        self.celebrateDelay = celebrateDelay
         self.lowPower = lowPower
     }
 
     var body: some View {
         GeometryReader { (geo: GeometryProxy) in
             ZStack {
+                // The pictures stay fully opaque until the figure is mostly in, then fade (and
+                // shrink a touch) behind it: never two half-transparent copies of a character.
                 FigurePlaceholder(characters: characters, size: geo.size)
+                    .scaleEffect(ready ? 0.97 : 1)
                     .opacity(ready ? 0 : 1)
+                    .animation(.easeIn(duration: 0.2).delay(0.1), value: ready)
                 if armed && !characters.isEmpty {
                     FigureSceneView(characters: characters,
                                     interactive: interactive,
                                     autoSpin: autoSpin,
                                     celebrate: celebrate,
+                                    celebrateDelay: celebrateDelay,
                                     lowPower: lowPower,
                                     active: onScreen,
                                     onReady: { ready = true })
                         .opacity(ready ? 1 : 0)
+                        .animation(.easeOut(duration: 0.24), value: ready)
                         .allowsHitTesting(interactive && ready)
                 }
             }
             .frame(width: geo.size.width, height: geo.size.height)
         }
-        .animation(.easeInOut(duration: 0.3), value: ready)
         .onAppear { onScreen = true }
         .onDisappear { onScreen = false }
         .task {
-            try? await Task.sleep(for: .milliseconds(300))
+            // A model already in memory means SceneKit has started before: a shorter wait.
+            let cached: Bool = FigureLibrary.hasLoaded(characters)
+            try? await Task.sleep(for: .milliseconds(cached ? 120 : 300))
             armed = true
         }
     }
@@ -152,6 +185,7 @@ private struct FigureSceneView: UIViewRepresentable {
     let interactive: Bool
     let autoSpin: Bool
     let celebrate: Bool
+    let celebrateDelay: Double
     let lowPower: Bool
     let active: Bool
     let onReady: () -> Void
@@ -165,6 +199,7 @@ private struct FigureSceneView: UIViewRepresentable {
         let stage: FigureStage = context.coordinator
         stage.onReady = onReady
         stage.lowPower = lowPower
+        stage.celebrateDelay = celebrateDelay
         stage.update(interactive: interactive, autoSpin: autoSpin, celebrate: celebrate, active: false)
         stage.install(in: view, characters: characters)
         stage.update(interactive: interactive, autoSpin: autoSpin, celebrate: celebrate, active: active)
@@ -230,7 +265,8 @@ private final class FigureStage: NSObject, UIGestureRecognizerDelegate {
     static let cameraTilt: Double = 8 * Double.pi / 180
     /// Room around the frame (10%).
     static let margin: Double = 1.1
-    /// Room for the landing squash (x/z grow by 6%).
+    /// Extra room (6%) around each figure's turning circle. The hop never grows a figure, but the
+    /// 2D placeholder is sized to this framing, so it stays as it is (no size jump at the cross-fade).
     static let squashRoom: Float = 1.06
     /// Idle turntable speed (radians per second).
     static let turntableSpeed: Double = 0.35
@@ -240,6 +276,8 @@ private final class FigureStage: NSObject, UIGestureRecognizerDelegate {
     var onReady: (() -> Void)?
     /// 30 fps and 2× multisampling instead of 60 fps and 4× (set before `install`).
     var lowPower = false
+    /// Seconds between the figures appearing and the celebration hop (set before `install`).
+    var celebrateDelay: Double = 0.35
 
     private weak var view: FigureSCNView?
     private let scene = SCNScene()
@@ -271,6 +309,9 @@ private final class FigureStage: NSObject, UIGestureRecognizerDelegate {
     private var angle: Double = 0
     private var shownAngle: Double = .nan
     private var velocity: Double = 0
+    /// Turning speed of the idle easing (sway, return to the front): a critically damped
+    /// spring, so the figure eases out of rest and settles without a jolt or an overshoot.
+    private var followVelocity: Double = 0
     private var turntableNow: Double = 0
     private var dragging = false
     private var lastPanX: CGFloat = 0
@@ -438,7 +479,7 @@ private final class FigureStage: NSObject, UIGestureRecognizerDelegate {
         }
 
         let scales: [Double] = FigureLayout.scales(count: templates.count)
-        // Turning radius of each figure in the scene, with room for the landing squash.
+        // Turning radius of each figure in the scene, with a little room around it.
         var radii: [Float] = []
         for (index, template) in templates.enumerated() {
             radii.append(template.turnRadius * Float(scales[index]) * FigureStage.squashRoom)
@@ -519,8 +560,11 @@ private final class FigureStage: NSObject, UIGestureRecognizerDelegate {
         guard celebrate, announced, !didCelebrate, !figures.isEmpty,
               !UIAccessibility.isReduceMotionEnabled else { return }
         didCelebrate = true
+        // The pictures fade out 0.1–0.3 s after onReady: the crouch starts no earlier than 0.25 s,
+        // so the figure only leaves the ground (0.1 s later) once they are gone. Never two heroes.
+        let lead: Double = max(celebrateDelay, 0.25)
         for index in figures.indices {
-            let delay: Int = 350 + 160 * index
+            let delay: Int = Int((lead * 1000).rounded()) + 160 * index
             Task { [weak self] in
                 try? await Task.sleep(for: .milliseconds(delay))
                 _ = self?.hop(index)
@@ -572,6 +616,7 @@ private final class FigureStage: NSObject, UIGestureRecognizerDelegate {
         if velocity != 0 {
             angle += velocity * dt
             velocity *= exp(-2.8 * dt)
+            followVelocity = 0
             if abs(velocity) < 0.06 {
                 velocity = 0
                 resumeAt = timestamp + FigureStage.idleDelay
@@ -580,18 +625,24 @@ private final class FigureStage: NSObject, UIGestureRecognizerDelegate {
             if isLineup {
                 // Lineup: ease back to facing the front.
                 let front: Double = (angle / (2 * Double.pi)).rounded() * 2 * Double.pi
-                let remaining: Double = front - angle
-                angle = abs(remaining) < 0.0005 ? front : angle + remaining * min(1, dt * 2.2)
+                if abs(front - angle) < 0.0005 && abs(followVelocity) < 0.002 {
+                    angle = front
+                    followVelocity = 0
+                } else {
+                    follow(front, dt: dt)
+                }
             } else if prefersSway {
-                // Single rebuilt figure: ease to the nearest front, then sway gently around it.
+                // Single rebuilt figure: ease to the nearest front, then sway gently around it
+                // (the sway grows in over 1.5 s, and the spring rounds off every turnaround).
                 if swayCentre.isNaN {
                     swayCentre = (angle / (2 * Double.pi)).rounded() * 2 * Double.pi
                     swayClock = 0
                 }
                 swayClock += dt
-                let amplitude: Double = 0.55 * min(1, swayClock / 1.5)
+                let ramp: Double = min(1, swayClock / 1.5)
+                let amplitude: Double = 0.55 * ramp * ramp * (3 - 2 * ramp)
                 let target: Double = swayCentre + amplitude * sin(swayClock * 0.8)
-                angle += (target - angle) * min(1, dt * 2.5)
+                follow(target, dt: dt)
             } else {
                 // Single: slow turntable, easing up to speed.
                 turntableNow += (FigureStage.turntableSpeed - turntableNow) * min(1, dt * 1.5)
@@ -599,6 +650,15 @@ private final class FigureStage: NSObject, UIGestureRecognizerDelegate {
             }
         }
         applyAngle()
+    }
+
+    /// One step of a critically damped spring pulling the turning angle toward `target`: it
+    /// starts from the current turning speed (no jolt) and never overshoots.
+    private func follow(_ target: Double, dt: Double) {
+        let omega: Double = 3.2
+        let pull: Double = omega * omega * (target - angle) - 2 * omega * followVelocity
+        followVelocity += pull * dt
+        angle += followVelocity * dt
     }
 
     private func applyAngle() {
@@ -611,13 +671,20 @@ private final class FigureStage: NSObject, UIGestureRecognizerDelegate {
     }
 
     /// Lineup idle motion: staggered bob and sway (single figures use the turntable instead).
+    /// When the idle motion stops, the figures ease back to rest instead of snapping there.
     private func applyIdleMotion() {
         for (index, figure) in figures.enumerated() {
             figure.bob.removeAction(forKey: "idle")
-            figure.bob.position = SCNVector3(x: 0, y: 0, z: 0)
-            figure.bob.eulerAngles = SCNVector3(x: 0, y: 0, z: 0)
             if isLineup && idleMotion {
+                figure.bob.position = SCNVector3(x: 0, y: 0, z: 0)
+                figure.bob.eulerAngles = SCNVector3(x: 0, y: 0, z: 0)
                 figure.bob.runAction(FigureMotion.idle(height: figure.height, index: index), forKey: "idle")
+            } else {
+                let back = SCNAction.move(to: SCNVector3(x: 0, y: 0, z: 0), duration: 0.3)
+                back.timingMode = .easeInEaseOut
+                let straighten = SCNAction.rotateTo(x: 0, y: 0, z: 0, duration: 0.3, usesShortestUnitArc: true)
+                straighten.timingMode = .easeInEaseOut
+                figure.bob.runAction(SCNAction.group([back, straighten]), forKey: "idle")
             }
         }
         updateFraming()
@@ -625,7 +692,8 @@ private final class FigureStage: NSObject, UIGestureRecognizerDelegate {
 
     // MARK: Hop
 
-    /// Jump + full turn + squash on landing. Returns false if that figure is still in the air.
+    /// Crouch, jump with a full turn, land with a squash that wobbles out. Returns false if that
+    /// figure is still mid-hop.
     @discardableResult
     private func hop(_ index: Int) -> Bool {
         guard figures.indices.contains(index) else { return false }
@@ -633,19 +701,18 @@ private final class FigureStage: NSObject, UIGestureRecognizerDelegate {
         guard now >= figures[index].hopEnds else { return false }
         let figure = figures[index]
 
-        // About 0.35× the figure's height, lowered if the picture has less room above it (the
-        // room already counts the 5% stretch in the air), so the head never leaves the view.
+        // About 0.35× the figure's height, lowered if the picture has less room above it, so the
+        // head never leaves the view (the figure is never taller than at rest during the hop).
         let standing = Double(figure.height * figure.scale)
         let bobRoom: Double = isLineup && idleMotion ? 0.05 : 0
-        let room: Double = Double(visibleTop) - standing * (1.07 + bobRoom)
+        let room: Double = Double(visibleTop) - standing * (1.02 + bobRoom)
         let jumpInScene: Double = max(0, min(standing * 0.35, room))
         // The hop node sits inside the slot's scale.
-        let jump = CGFloat(jumpInScene / Double(figure.scale))
+        let jump: Double = jumpInScene / Double(figure.scale)
 
-        let crouch: TimeInterval = 0.08
-        let flightUp: TimeInterval = 0.26
-        let flightDown: TimeInterval = 0.22
-        let settle: TimeInterval = 0.34
+        let crouch: TimeInterval = FigureMotion.crouch
+        let flight: TimeInterval = FigureMotion.flight
+        let settle: TimeInterval = FigureMotion.settle
 
         figure.hop.removeAction(forKey: "hop")
         figure.hop.position = SCNVector3(x: 0, y: 0, z: 0)
@@ -653,18 +720,17 @@ private final class FigureStage: NSObject, UIGestureRecognizerDelegate {
         figure.squash.removeAction(forKey: "squash")
         figure.squash.scale = SCNVector3(x: 1, y: 1, z: 1)
 
-        let rise = SCNAction.moveBy(x: 0, y: jump, z: 0, duration: flightUp)
-        rise.timingMode = .easeOut
-        let fall = SCNAction.moveBy(x: 0, y: -jump, z: 0, duration: flightDown)
-        fall.timingMode = .easeIn
-        let turn = SCNAction.rotateBy(x: 0, y: 2 * CGFloat.pi, z: 0, duration: flightUp + flightDown)
+        // The turn starts just after take-off and ends just before touchdown, so the figure
+        // faces the front again as it lands.
+        let turn = SCNAction.rotateBy(x: 0, y: 2 * CGFloat.pi, z: 0, duration: flight * 0.86)
         turn.timingMode = .easeInEaseOut
-        let flight = SCNAction.group([SCNAction.sequence([rise, fall]), turn])
-        figure.hop.runAction(SCNAction.sequence([SCNAction.wait(duration: crouch), flight]), forKey: "hop")
-        figure.squash.runAction(FigureMotion.squash(crouch: crouch, flight: flightUp + flightDown, settle: settle),
+        let spin = SCNAction.sequence([SCNAction.wait(duration: flight * 0.04), turn])
+        let airborne = SCNAction.group([FigureMotion.arc(height: jump, flight: flight), spin])
+        figure.hop.runAction(SCNAction.sequence([SCNAction.wait(duration: crouch), airborne]), forKey: "hop")
+        figure.squash.runAction(FigureMotion.squash(crouch: crouch, flight: flight, settle: settle),
                                 forKey: "squash")
 
-        figures[index].hopEnds = now + crouch + flightUp + flightDown + settle
+        figures[index].hopEnds = now + crouch + flight + settle
         return true
     }
 
@@ -679,6 +745,7 @@ private final class FigureStage: NSObject, UIGestureRecognizerDelegate {
         case .began:
             dragging = true
             velocity = 0
+            followVelocity = 0
             turntableNow = 0
             swayCentre = .nan
             angle = angle.truncatingRemainder(dividingBy: 2 * Double.pi)
@@ -818,34 +885,70 @@ private enum FigureMotion {
         return SCNAction.sequence([SCNAction.wait(duration: 0.3 * Double(index)), SCNAction.group([bob, swing])])
     }
 
-    /// Squash and stretch for a hop: a small crouch, a slight stretch in the air, then a landing
-    /// squash (y 0.9 / x-z 1.06) that springs back. The block runs on SceneKit's render thread,
-    /// so it is built in a nonisolated function and captures only plain numbers.
+    /// Hop timing (seconds): the anticipation crouch, the time in the air and the landing wobble.
+    static let crouch: TimeInterval = 0.1
+    static let flight: TimeInterval = 0.5
+    static let settle: TimeInterval = 0.36
+
+    /// The jump itself: a ballistic arc (fastest at take-off and touchdown, a soft float over the
+    /// top) of `height` scene units. Runs on SceneKit's render thread like `squash`.
+    nonisolated static func arc(height: Double, flight: TimeInterval) -> SCNAction {
+        let duration: Double = max(flight, 0.01)
+        let lift = SCNAction.customAction(duration: duration) { (node: SCNNode, elapsed: CGFloat) in
+            let p: Double = min(max(Double(elapsed) / duration, 0), 1)
+            let y: Double = height * 4 * p * (1 - p)
+            node.position = SCNVector3(x: 0, y: Float(y), z: 0)
+        }
+        return SCNAction.sequence([lift, SCNAction.move(to: SCNVector3(x: 0, y: 0, z: 0), duration: 0)])
+    }
+
+    /// Squash and stretch for a hop: sink into a crouch (anticipation), spring out of it thinner
+    /// at take-off, round out over the top, thin again just before touchdown, then a landing squash
+    /// that wobbles back to rest. Squashed means shorter, stretched means thinner: no axis ever
+    /// grows past the figure's size at rest. The block runs on SceneKit's render thread, so it is
+    /// built in a nonisolated function and captures only plain numbers.
     nonisolated static func squash(crouch: TimeInterval, flight: TimeInterval, settle: TimeInterval) -> SCNAction {
         let total: TimeInterval = crouch + flight + settle
         let shape = SCNAction.customAction(duration: total) { (node: SCNNode, elapsed: CGFloat) in
-            let t = Double(elapsed)
-            // Positive = squashed (shorter and wider), negative = stretched.
-            let squeeze: Double
-            if t < crouch {
-                squeeze = 0.06 * sin(Double.pi * t / crouch)
-            } else if t < crouch + flight {
-                squeeze = -0.05 * sin(Double.pi * (t - crouch) / flight)
-            } else {
-                let landed: Double = t - crouch - flight
-                let impact: Double = 0.05
-                if landed < impact {
-                    squeeze = 0.1 * landed / impact
-                } else {
-                    let r: Double = min((landed - impact) / max(settle - impact, 0.01), 1)
-                    squeeze = 0.1 * exp(-4 * r) * cos(2.5 * Double.pi * r)
-                }
-            }
-            let y = Float(1 - squeeze)
-            let xz = Float(1 + squeeze * 0.6)
+            let s: Double = FigureMotion.squeeze(at: Double(elapsed), crouch: crouch, flight: flight, settle: settle)
+            // Positive = squashed (shorter), negative = stretched (thinner).
+            let y = Float(1 - max(s, 0))
+            let xz = Float(1 + min(s, 0) * 0.7)
             node.scale = SCNVector3(x: xz, y: y, z: xz)
         }
         return SCNAction.sequence([shape, SCNAction.scale(to: 1, duration: 0)])
+    }
+
+    /// The squash curve over a hop, continuous from crouch to rest.
+    nonisolated static func squeeze(at t: Double, crouch: Double, flight: Double, settle: Double) -> Double {
+        let crouchDepth: Double = 0.1
+        let airStretch: Double = 0.07
+        let landing: Double = 0.12
+        if t < crouch {
+            // Sink quickly, then hold low for the take-off.
+            let p: Double = t / max(crouch, 0.001)
+            return crouchDepth * (1 - (1 - p) * (1 - p))
+        }
+        if t < crouch + flight {
+            let since: Double = t - crouch
+            let p: Double = since / max(flight, 0.001)
+            // Thinnest at take-off and touchdown, round at the top of the arc.
+            let air: Double = -airStretch * (0.5 + 0.5 * cos(2 * Double.pi * p))
+            // Spring out of the crouch over the first 0.07 s.
+            let k: Double = min(since / 0.07, 1)
+            let blend: Double = k * k * (3 - 2 * k)
+            return crouchDepth * (1 - blend) + air * blend
+        }
+        let landed: Double = t - crouch - flight
+        let impact: Double = 0.045
+        if landed < impact {
+            // Touchdown: from the stretch into the squash, fast.
+            let p: Double = landed / impact
+            return -airStretch + (landing + airStretch) * p
+        }
+        // Wobble out, reaching exactly zero at the end.
+        let r: Double = min((landed - impact) / max(settle - impact, 0.01), 1)
+        return landing * exp(-4.5 * r) * cos(2.6 * Double.pi * r) * (1 - r)
     }
 }
 

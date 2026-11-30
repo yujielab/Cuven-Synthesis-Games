@@ -86,10 +86,16 @@ struct Discovery: Identifiable, Equatable {
     var character: CharacterInfo
     /// Captured from the opponent (versus) rather than made.
     var captured: Bool
+    /// Shown again after an interruption (it is not put back a second time).
+    var replay = false
 
-    static let duration: Double = 2.2
-    /// Pause between two queued cards, so only one card (and one 3D figure) is up at a time.
-    static let gap: Double = 0.35
+    /// On screen: about 0.45 s to drop in, the figure's hop, a beat to read, then 0.22 s to leave.
+    static let duration: Double = 2.4
+    /// Pause between two queued cards (longer than the 0.22 s exit), so only one card (and one
+    /// 3D figure) is up at a time and the next one never lands on the one leaving.
+    static let gap: Double = 0.4
+    /// A card interrupted before it was on screen this long is shown again later.
+    static let readTime: Double = 1.2
 }
 
 /// A merge chain flashed in the HUD ("3 连锁").
@@ -123,6 +129,8 @@ struct DiscoveryFeed {
         guard !profile.isUnlocked(character), !announced.contains(character.id) else { return }
         announced.insert(character.id)
         pending.append(Discovery(character: character, captured: captured))
+        // Start loading its figure now, so the card's figure is ready (and hops) soon after it lands.
+        Character3DView.preload([character])
     }
 
     /// Characters that must not be announced again (made before a saved game was resumed).
@@ -144,6 +152,18 @@ struct DiscoveryFeed {
             clock = Discovery.duration
         }
         return current
+    }
+
+    /// Takes the card on screen away now (versus: the local player's turn began, and the card
+    /// would cover the turn banner and the countdown). A card cut short before it could be read
+    /// goes back to the front of the queue, as a new card, for a later quiet moment (once).
+    mutating func interrupt() {
+        guard let card = current else { return }
+        if !card.replay && Discovery.duration - clock < Discovery.readTime {
+            pending.insert(Discovery(character: card.character, captured: card.captured, replay: true), at: 0)
+        }
+        current = nil
+        clock = Discovery.gap
     }
 
     /// Drops the queue and the card on screen; `forget` also forgets what was announced (new game).

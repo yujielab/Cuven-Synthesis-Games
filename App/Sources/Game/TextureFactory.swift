@@ -28,6 +28,7 @@ final class TextureFactory {
         _ = diamond()
         _ = strip()
         _ = streak()
+        _ = dash()
         _ = band()
         _ = fade()
         _ = bat()
@@ -327,6 +328,25 @@ final class TextureFactory {
             c.clip()
             Self.linear(c, [UIColor(white: 1, alpha: 0), UIColor.white], [0, 1], from: .zero, to: CGPoint(x: 0, y: s))
         }
+    }
+
+    /// Aim-guide dash: a short upright capsule, drawn at the guide's proportions so its round
+    /// ends stay round when the sprite is sized (about 2.6 × 7 pt).
+    func dash() -> SKTexture {
+        let key = "dash"
+        if let t = cache[key] { return t }
+        let size = CGSize(width: 10, height: 26)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 2
+        let img = UIGraphicsImageRenderer(size: size, format: format).image { (ctx: UIGraphicsImageRendererContext) in
+            ctx.cgContext.setFillColor(UIColor.white.cgColor)
+            ctx.cgContext.addPath(UIBezierPath(roundedRect: CGRect(origin: .zero, size: size),
+                                               cornerRadius: size.width / 2).cgPath)
+            ctx.cgContext.fillPath()
+        }
+        let t = SKTexture(image: img)
+        cache[key] = t
+        return t
     }
 
     func dot() -> SKTexture {

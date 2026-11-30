@@ -8,10 +8,31 @@ struct HomeView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Collected characters the album has not shown yet (refreshed whenever home appears).
     @State private var unseen = 0
-    /// The 3D lineup springs up once, the first time home appears.
+    /// The 3D lineup rises once, the first time home appears.
     @State private var crownsIn = false
-    /// The rank meter fills from empty on first appearance.
+    /// The rank meter fills from empty once the rank card has landed.
     @State private var meterIn = false
+    /// Bumped once the entrance has settled: today's unplayed challenge gives one small nudge.
+    @State private var dailyNudge = 0
+
+    /// The entrance, in order: title, subtitle, 3D lineup, rank card, daily card, the three mode
+    /// buttons, then the tiles, one `Theme.Motion.stagger` apart (about half a second in all).
+    /// Then the meter fills, the mode buttons shine top to bottom and the daily icon nudges.
+    private enum Beat {
+        static let title = 0
+        static let subtitle = 1
+        static let crowns = 2
+        static let rank = 3
+        static let daily = 4
+        static let modes = 5
+        static let tiles = 8
+        /// The rank meter starts filling (ms after home appears).
+        static let meterMs = 700
+        /// The daily icon's nudge, after the meter (ms after the meter starts).
+        static let nudgeMs = 650
+        /// The mode buttons shine one after another, once all of them have landed.
+        static func shine(_ i: Int) -> Double { 0.85 + Double(i) * 0.14 }
+    }
 
     var body: some View {
         ZStack {
@@ -19,19 +40,19 @@ struct HomeView: View {
             GeometryReader { geo in
                 if geo.size.width > geo.size.height * 1.15 {
                     // Wide screens (iPhone Duo inner display, landscape): two columns,
-                    // with a gap down the middle for the fold.
+                    // with a gap down the middle for the fold. Both columns enter together.
                     HStack(alignment: .center, spacing: 40) {
                         VStack(spacing: 12) {
-                            header.appearStagger(index: 0)
+                            header
                             // The left column does not scroll: let the figures shrink on short screens.
                             crowns(height: min(210, max(90, geo.size.height - 330)))
-                            rankCard.appearStagger(index: 2)
-                            dailyCard.appearStagger(index: 3)
+                            rankCard.appearStagger(index: Beat.rank)
+                            dailyCard.appearStagger(index: Beat.daily)
                         }
                         .frame(maxWidth: 400)
                         VStack(spacing: 12) {
-                            modeButtons(firstIndex: 2)
-                            smallButtons.appearStagger(index: 5)
+                            modeButtons(firstIndex: Beat.crowns)
+                            smallButtons(firstIndex: Beat.modes)
                         }
                         .frame(maxWidth: 400)
                     }
@@ -40,13 +61,13 @@ struct HomeView: View {
                 } else {
                     ScrollView(.vertical, showsIndicators: false) {
                         VStack(spacing: 16) {
-                            header.appearStagger(index: 0)
+                            header
                             // Taller screens (iPhone Duo inner, portrait) get bigger figures.
                             crowns(height: max(140, min(230, geo.size.height - 628)))
-                            rankCard.appearStagger(index: 2)
-                            dailyCard.appearStagger(index: 3)
-                            modeButtons(firstIndex: 4)
-                            smallButtons.appearStagger(index: 7)
+                            rankCard.appearStagger(index: Beat.rank)
+                            dailyCard.appearStagger(index: Beat.daily)
+                            modeButtons(firstIndex: Beat.modes)
+                            smallButtons(firstIndex: Beat.tiles)
                         }
                         .padding(.horizontal, 20)
                         .padding(.vertical, 16)
@@ -59,12 +80,21 @@ struct HomeView: View {
         .toolbar(.hidden, for: .navigationBar)
         .onAppear {
             SoundEngine.shared.playMusic(set: app.profile.lastSet)
-            unseen = AlbumSeen.unseen(app.profile).count
+            let count = AlbumSeen.unseen(app.profile).count
+            if count != unseen {
+                // Back from the album: the "新" tag shrinks away (or a new one pops in).
+                withAnimation(Theme.Motion.bouncy) { unseen = count }
+            }
         }
         .task {
-            // Let the first frame settle before the meter fills.
-            try? await Task.sleep(for: .milliseconds(350))
-            meterIn = true
+            // Runs each time home shows: the meter only fills the first time; the nudge repeats
+            // on each return while today's challenge is still to play.
+            do {
+                try await Task.sleep(for: .milliseconds(Beat.meterMs))
+                meterIn = true
+                try await Task.sleep(for: .milliseconds(Beat.nudgeMs))
+                if !reduceMotion { dailyNudge += 1 }
+            } catch {}
         }
     }
 
@@ -74,47 +104,51 @@ struct HomeView: View {
         VStack(spacing: 4) {
             Text("吉伊卡哇大合成")
                 .font(.system(size: 38, weight: .black, design: .rounded))
-                .foregroundStyle(LinearGradient(colors: [Color(hex: 0xFF8A3D), Color(hex: 0xFF5FA2)],
-                                                startPoint: .leading, endPoint: .trailing))
+                .foregroundStyle(Theme.titleGradient)
                 .shadow(color: .white, radius: 0, x: 0, y: 3)
                 .shadow(color: Color(hex: 0xFF7A59).opacity(0.22), radius: 10, x: 0, y: 6)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
+                .appearStagger(index: Beat.title)
             Text("一样的就能合成 · 你回合的合成都归你")
                 .font(.system(size: 14, weight: .semibold, design: .rounded))
                 .foregroundStyle(Theme.ink.opacity(0.7))
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
+                .appearStagger(index: Beat.subtitle)
         }
         .padding(.top, 8)
     }
 
     /// The three crowns as one 3D lineup (B, A, C with A in the middle), side by side, never
-    /// overlapping. Springs up from the bottom edge the first time home appears.
+    /// overlapping. Rises from below the first time home appears: the rise follows through a
+    /// little, the growth (88% to 100%) never passes full size.
     private func crowns(height: CGFloat) -> some View {
         let lineup: [CharacterInfo] = ["B", "A", "C"].compactMap { (s: String) -> CharacterInfo? in
             Catalog.shared.crown(of: s)
         }
+        let delay: Double = Theme.Motion.cascade(Beat.crowns)
+        let still = crownsIn || reduceMotion
         return Character3DView(lineup, interactive: true, autoSpin: true)
             .frame(maxWidth: .infinity)
             .frame(height: height)
-            .scaleEffect(crownsIn || reduceMotion ? 1 : 0.82, anchor: .bottom)
-            .offset(y: crownsIn || reduceMotion ? 0 : 16)
+            .scaleEffect(still ? 1 : 0.88, anchor: .bottom)
+            .animation(Theme.Motion.settle.delay(delay), value: crownsIn)
+            .offset(y: still ? 0 : 22)
+            .animation(Theme.Motion.bouncy.delay(delay), value: crownsIn)
             .opacity(crownsIn ? 1 : 0)
+            .animation((reduceMotion ? Theme.Motion.reduced : Theme.Motion.fadeIn).delay(delay), value: crownsIn)
             .onAppear {
-                guard !crownsIn else { return }
-                let animation: Animation = reduceMotion
-                    ? Animation.easeOut(duration: 0.25)
-                    : Animation.spring(response: 0.6, dampingFraction: 0.62).delay(0.08)
-                withAnimation(animation) { crownsIn = true }
+                if !crownsIn { crownsIn = true }
             }
     }
 
     // MARK: Cards
 
+    /// Both cards share one inner layout (14 pt padding, a 48 pt lead, 14 pt gap), so their
+    /// icons and text columns line up.
     private var rankCard: some View {
         let xp = app.profile.xp
-        let green = Color(hex: 0x5CC46B)
         return GlassCard(cornerRadius: 22) {
             HStack(spacing: 14) {
                 Image(systemName: "leaf.fill")
@@ -126,7 +160,7 @@ struct HomeView: View {
                             .fill(LinearGradient(colors: [Color(hex: 0x86DB86), Color(hex: 0x45AE57)],
                                                  startPoint: .top, endPoint: .bottom))
                     }
-                    .shadow(color: green.opacity(0.35), radius: 5, x: 0, y: 3)
+                    .shadow(color: Theme.leaf.opacity(0.35), radius: 5, x: 0, y: 3)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 6) {
@@ -136,13 +170,13 @@ struct HomeView: View {
                         Spacer(minLength: 4)
                         Text(Rank.title(xp: xp))
                             .font(.system(size: 13, weight: .heavy, design: .rounded))
-                            .foregroundStyle(Color(hex: 0x3E9B4F))
+                            .foregroundStyle(Theme.success)
                             .padding(.horizontal, 8)
                             .padding(.vertical, 3)
-                            .background(Capsule().fill(green.opacity(0.16)))
+                            .background(Capsule().fill(Theme.leaf.opacity(0.16)))
                             .lineLimit(1)
                     }
-                    MeterBar(value: meterIn ? Rank.progress(xp: xp) : 0, color: green, height: 9)
+                    MeterBar(value: meterIn ? Rank.progress(xp: xp) : 0, color: Theme.leaf, height: 9)
                     HStack(spacing: 4) {
                         Text("经验")
                         CountUpText(value: xp, font: .system(size: 12, weight: .heavy, design: .rounded),
@@ -164,11 +198,13 @@ struct HomeView: View {
         let set = Daily.set(day)
         let best = app.profile.dailyBest[day]
         let tint = Theme.setColor(set)
+        let flame = Color(hex: 0xFF7A3D)
         return Button {
             SoundEngine.shared.tap()
+            Haptics.shared.select()
             app.open(.solo(set: set, daily: true))
         } label: {
-            HStack(spacing: 12) {
+            HStack(spacing: 14) {
                 CharacterBadge(info: Catalog.shared.crown(of: set), size: 48)
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
@@ -193,22 +229,23 @@ struct HomeView: View {
                         Text("\(app.profile.dailyStreak) 天")
                     }
                     .font(.system(size: 12, weight: .heavy, design: .rounded))
-                    .foregroundStyle(Color(hex: 0xFF7A3D))
+                    .foregroundStyle(flame)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
-                    .background(Capsule().fill(Color(hex: 0xFF7A3D).opacity(0.14)))
+                    .background(Capsule().fill(flame.opacity(0.14)))
                 }
+                // Not played yet today: one bounce once home has settled (no endless pulsing).
                 Image(systemName: best == nil ? "calendar.badge.exclamationmark" : "calendar.badge.checkmark")
                     .font(.system(size: 21, weight: .bold))
-                    .foregroundStyle(best == nil ? Theme.accent : Color(hex: 0x5CC46B))
-                    .symbolEffect(.pulse, isActive: best == nil && !reduceMotion)
+                    .foregroundStyle(best == nil ? Theme.accent : Theme.leaf)
+                    .symbolEffect(.bounce, value: best == nil ? dailyNudge : 0)
                     .accessibilityHidden(true)
             }
             .foregroundStyle(Theme.ink)
-            .padding(12)
+            .padding(14)
             .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 22))
         }
-        .buttonStyle(PressableStyle())
+        .buttonStyle(PressableStyle(scale: 0.97))
     }
 
     // MARK: Buttons
@@ -216,30 +253,33 @@ struct HomeView: View {
     private func modeButtons(firstIndex: Int) -> some View {
         VStack(spacing: 12) {
             BigButton(title: "联机对战", subtitle: "和好友轮流投放 · 抢对方的角色", icon: "person.2.fill",
-                      tint: Color(hex: 0xFF7A59)) { app.open(.setPicker(.online)) }
+                      tint: Color(hex: 0xFF7A59), shineDelay: Beat.shine(0)) { app.open(.setPicker(.online)) }
                 .matchedTransitionSource(id: ZoomID.mode(.online), in: zoom)
                 .appearStagger(index: firstIndex)
             BigButton(title: "人机对战", subtitle: "和电脑练习「合成占领」", icon: "cpu.fill",
-                      tint: Color(hex: 0x8F7BEA)) { app.open(.setPicker(.versusAI)) }
+                      tint: Color(hex: 0x8F7BEA), shineDelay: Beat.shine(1)) { app.open(.setPicker(.versusAI)) }
                 .matchedTransitionSource(id: ZoomID.mode(.versusAI), in: zoom)
                 .appearStagger(index: firstIndex + 1)
             BigButton(title: "单人经典", subtitle: "一直合成到罐子满为止", icon: "star.fill",
-                      tint: Color(hex: 0x4CB6E8)) { app.open(.setPicker(.solo)) }
+                      tint: Color(hex: 0x4CB6E8), shineDelay: Beat.shine(2)) { app.open(.setPicker(.solo)) }
                 .matchedTransitionSource(id: ZoomID.mode(.solo), in: zoom)
                 .appearStagger(index: firstIndex + 2)
         }
     }
 
-    private var smallButtons: some View {
+    private func smallButtons(firstIndex: Int) -> some View {
         HStack(spacing: 12) {
             HomeTile(title: "图鉴", icon: "book.fill", tint: Color(hex: 0xF0679A),
                      badge: unseen > 0 ? "新 \(unseen)" : nil) { app.open(.album) }
                 .matchedTransitionSource(id: ZoomID.album, in: zoom)
+                .appearStagger(index: firstIndex)
             HomeTile(title: "玩法", icon: "questionmark.circle.fill", tint: Color(hex: 0x3FA9E0)) {
                 app.showTutorial = true
             }
+            .appearStagger(index: firstIndex + 1)
             HomeTile(title: "设置", icon: "gearshape.fill", tint: Theme.ink.opacity(0.85)) { app.open(.settings) }
                 .matchedTransitionSource(id: ZoomID.settings, in: zoom)
+                .appearStagger(index: firstIndex + 2)
         }
     }
 }
@@ -257,6 +297,7 @@ private struct HomeTile: View {
     var body: some View {
         Button {
             SoundEngine.shared.tap()
+            Haptics.shared.select()
             taps += 1
             action()
         } label: {
@@ -283,11 +324,11 @@ private struct HomeTile: View {
                         .background(Capsule().fill(Color(hex: 0xFF5F7E)))
                         .shadow(color: Color(hex: 0xFF5F7E).opacity(0.4), radius: 3, x: 0, y: 1)
                         .padding(6)
-                        .transition(.scale.combined(with: .opacity))
+                        .transition(AnyTransition.scale(scale: 0.4, anchor: .topTrailing).combined(with: AnyTransition.opacity))
                 }
             }
         }
-        .buttonStyle(PressableStyle())
+        .buttonStyle(PressableStyle(scale: 0.94))
         .accessibilityLabel(badge.map { "\(title)，\($0)" } ?? title)
     }
 }
