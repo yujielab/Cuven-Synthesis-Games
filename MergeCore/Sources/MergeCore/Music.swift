@@ -112,7 +112,8 @@ extension Synth {
             let third = chord.minor ? 3 : 4
             // Bass: root (and fifth) around C3, with harmonics so phone speakers carry it.
             let bassRoot = 130.81 * pow(2, Double(chord.root > 7 ? chord.root - 12 : chord.root) / 12)
-            let bassNotes: [(Int, Double)] = song.walkingBass ? [(0, 1), (4, pow(2, 7 / 12))] : [(0, 1)]
+            let fifth: Double = pow(2.0, 7.0 / 12.0)
+            let bassNotes: [(Int, Double)] = song.walkingBass ? [(0, 1.0), (4, fifth)] : [(0, 1.0)]
             for (s, ratio) in bassNotes {
                 let f = bassRoot * ratio
                 let len = Double(song.walkingBass ? 4 : 8) * slot + 0.3
