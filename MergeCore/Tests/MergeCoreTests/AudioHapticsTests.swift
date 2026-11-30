@@ -28,6 +28,23 @@ final class AudioTests: XCTestCase {
         }
     }
 
+    func testSoundsDecayNaturallyBeforeTheEnd() {
+        // The last 10 % (before the final fade) must be far quieter than the loudest part,
+        // so nothing is audibly cut off.
+        for (name, s) in allSounds {
+            let w = max(1, s.count / 10)
+            func rms(_ a: ArraySlice<Float>) -> Double { (a.reduce(0.0) { $0 + Double($1 * $1) } / Double(a.count)).squareRoot() }
+            var loudest = 0.0
+            var i = 0
+            while i + w <= s.count { loudest = max(loudest, rms(s[i..<(i + w)])); i += w / 2 }
+            let fade = min(Int(0.04 * Synth.sampleRate), s.count / 4)   // same as Synth.render
+            let end = max(w, s.count - fade)
+            let tail = rms(s[(end - w)..<end])
+            let db = 20 * log10(max(tail, 1e-9) / max(loudest, 1e-9))
+            XCTAssertLessThan(db, -24, "\(name) is still ringing at its end (\(Int(db)) dB)")
+        }
+    }
+
     func testLoudnessIsBalanced() {
         // RMS over the first 120 ms: nothing should be much louder than a merge note.
         func rms(_ s: [Float]) -> Double {

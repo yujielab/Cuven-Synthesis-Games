@@ -39,7 +39,7 @@ public enum Synth {
         var out = [Float](repeating: 0, count: n)
         for i in 0..<n { out[i] = Float(f(Double(i) / sampleRate)) }
         let fadeIn = min(Int(0.002 * sampleRate), n / 4)
-        let fadeOut = min(Int(0.012 * sampleRate), n / 4)
+        let fadeOut = min(Int(0.04 * sampleRate), n / 4)
         for i in 0..<fadeIn { out[i] *= Float(i) / Float(fadeIn) }
         for i in 0..<fadeOut { out[n - 1 - i] *= Float(i) / Float(fadeOut) }
         let m = out.reduce(Float(0)) { max($0, abs($1)) }
@@ -63,8 +63,10 @@ public enum Synth {
         return note(freq(semis), timbre: timbre)
     }
 
-    public static func note(_ f: Double, timbre: Timbre, length: Double = 0.45) -> [Float] {
-        render(length, peak: 0.8) { t in
+    public static func note(_ f: Double, timbre: Timbre, length: Double? = nil) -> [Float] {
+        // Long enough for each timbre's decay to fade out naturally.
+        let length = length ?? (timbre == .bell ? 0.7 : timbre == .musicBox ? 0.55 : 0.45)
+        return render(length, peak: 0.8) { t in
             switch timbre {
             case .musicBox:
                 return exp(-t * 7) * (0.55 * sin(2 * .pi * f * t) + 0.25 * sin(2 * .pi * f * 2 * t) * exp(-t * 6)
@@ -96,34 +98,34 @@ public enum Synth {
         let p = peak(e)
         switch e {
         case .drop:
-            return render(0.12, peak: p) { t in exp(-t * 30) * sin(2 * .pi * (380 - 700 * t) * t) }
+            return render(0.2, peak: p) { t in exp(-t * 30) * sin(2 * .pi * (380 - 700 * t) * t) }
         case .land:
-            return render(0.10, peak: p) { t in exp(-t * 45) * (0.7 * sin(2 * .pi * 140 * t) + 0.25 * noise.next()) }
+            return render(0.16, peak: p) { t in exp(-t * 45) * (0.7 * sin(2 * .pi * 140 * t) + 0.25 * noise.next()) }
         case .tap:
-            return render(0.06, peak: p) { t in exp(-t * 70) * sin(2 * .pi * 1200 * t) }
+            return render(0.09, peak: p) { t in exp(-t * 70) * sin(2 * .pi * 1200 * t) }
         case .tick:
-            return render(0.05, peak: p) { t in exp(-t * 90) * sin(2 * .pi * 1800 * t) }
+            return render(0.075, peak: p) { t in exp(-t * 90) * sin(2 * .pi * 1800 * t) }
         case .swap:
-            return render(0.14, peak: p) { t in exp(-t * 18) * sin(2 * .pi * (600 + 900 * t) * t) }
+            return render(0.26, peak: p) { t in exp(-t * 18) * sin(2 * .pi * (600 + 900 * t) * t) }
         case .capture:
             let a = freq(7), b = freq(14)
-            return render(0.35, peak: p) { t in
+            return render(0.55, peak: p) { t in
                 let second = t >= 0.09
                 let f = second ? b : a
                 let tt = second ? t - 0.09 : t
                 return min(tt / 0.003, 1) * exp(-tt * 9) * (0.6 * sin(2 * .pi * f * t) + 0.2 * sin(4 * .pi * f * t))
             }
         case .bubble:
-            return render(0.25, peak: p) { t in exp(-t * 14) * sin(2 * .pi * (500 + 450 * sin(min(t * 9, .pi / 2))) * t) }
+            return render(0.34, peak: p) { t in exp(-t * 14) * sin(2 * .pi * (500 + 450 * sin(min(t * 9, .pi / 2))) * t) }
         case .skill:
-            return render(0.5, peak: p) { t in
+            return render(0.75, peak: p) { t in
                 min(t / 0.02, 1) * exp(-t * 5) * (0.35 * sin(2 * .pi * (300 + 750 * t) * t) + 0.12 * noise.next())
             }
         case .overflow:
-            return render(0.45, peak: p) { t in exp(-t * 6) * (0.4 * sin(2 * .pi * (700 - 450 * t) * t) + 0.15 * noise.next()) }
+            return render(0.6, peak: p) { t in exp(-t * 6) * (0.4 * sin(2 * .pi * (700 - 450 * t) * t) + 0.15 * noise.next()) }
         case .hero:
             let parts: [(Double, Double)] = [(0, 0), (4, 0.1), (7, 0.2), (12, 0.32)]
-            return render(1.0, peak: p) { t in
+            return render(1.6, peak: p) { t in
                 var v = 0.0
                 for (s, start) in parts where t >= start {
                     let tt = t - start
@@ -133,17 +135,17 @@ public enum Synth {
                 return v
             }
         case .crown:
-            return render(1.2, peak: p) { t in arpeggio(t, [0, 4, 7, 11, 14], step: 0.07, decay: 3) }
+            return render(1.8, peak: p) { t in arpeggio(t, [0, 4, 7, 11, 14], step: 0.07, decay: 3.5) }
         case .turn:
-            return render(0.3, peak: p) { t in
+            return render(0.4, peak: p) { t in
                 let second = t >= 0.1
                 let tt = second ? t - 0.1 : t
                 return min(tt / 0.003, 1) * exp(-tt * 20) * sin(2 * .pi * freq(second ? 7 : 0) * tt)
             }
         case .win:
-            return render(1.4, peak: p) { t in arpeggio(t, [0, 4, 7, 12, 16, 19, 24], step: 0.09, decay: 4) }
+            return render(1.9, peak: p) { t in arpeggio(t, [0, 4, 7, 12, 16, 19, 24], step: 0.09, decay: 4.5) }
         case .lose:
-            return render(1.0, peak: p) { t in arpeggio(t, [-5, -9, -12, -17], step: 0.16, decay: 4) }
+            return render(1.6, peak: p) { t in arpeggio(t, [-5, -9, -12, -17], step: 0.16, decay: 4.5) }
         }
     }
 
