@@ -34,7 +34,7 @@ struct SoloGameView: View {
                 }
                 if c.isOver {
                     Color.black.opacity(0.25).ignoresSafeArea()
-                    ResultCard(headline: daily ? "今日挑战完成!" : (c.score >= c.best && c.score > 0 ? "新纪录!" : "罐子满啦"),
+                    ResultCard(headline: daily ? "今日挑战完成!" : (c.newRecord ? "新纪录!" : "罐子满啦"),
                                tint: Theme.setColor(set),
                                lines: [("分数", "\(c.score)"), ("最高纪录", "\(max(c.best, c.score))"),
                                        ("投放次数", "\(c.drops)"), ("最长连锁", "\(c.bestChain) 连")],

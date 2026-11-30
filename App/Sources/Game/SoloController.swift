@@ -19,6 +19,8 @@ final class SoloController: JarSceneDriver {
     private(set) var danger: Double = 0
     private(set) var immunity: Double = 0
     private(set) var isOver = false
+    /// The finished run beat the previous best (a tie is not a record).
+    private(set) var newRecord = false
     private(set) var toast: Toast?
     private(set) var report: GameReport?
     private(set) var drops = 0
@@ -76,6 +78,7 @@ final class SoloController: JarSceneDriver {
         game = SoloGame(set: set, seed: daily ? Daily.seed() : UInt64.random(in: 1...UInt64.max))
         scene.reset()
         isOver = false
+        newRecord = false
         report = nil
         recorded = false
         madeTiers = []
@@ -209,7 +212,8 @@ final class SoloController: JarSceneDriver {
         scene.aimEnabled = false
         scene.setHeld(tier: nil, owner: 0, x: aimX)
         // A new record ends on a celebration, matching the 新纪录! headline.
-        if game.score > best && game.score > 0 {
+        newRecord = game.score > best && game.score > 0
+        if newRecord {
             SoundEngine.shared.win()
             Haptics.shared.success()
         } else {

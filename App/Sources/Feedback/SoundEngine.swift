@@ -54,8 +54,14 @@ final class SoundEngine {
         observeSession()
     }
 
+    /// Called at launch and whenever the app becomes active.
     func start() {
-        guard !started || !engine.isRunning else { return }
+        guard !started || !engine.isRunning else {
+            // Back from the background: the player may have started their own music
+            // meanwhile (the silence hint is only posted to the foreground app).
+            updateMusic()
+            return
+        }
         do {
             try AVAudioSession.sharedInstance().setCategory(.ambient, mode: .default, options: [.mixWithOthers])
             try AVAudioSession.sharedInstance().setActive(true)
