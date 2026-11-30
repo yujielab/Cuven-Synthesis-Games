@@ -80,143 +80,372 @@ struct BubbleView: View {
     }
 }
 
-/// Horizontal meter (hero energy, rank progress...).
+/// Horizontal meter (hero energy, rank progress...): a candy fill with a gloss line; when
+/// `glowing`, it glows and a light band shimmers along it.
 struct MeterBar: View {
     var value: Double
     var color: Color
     var height: CGFloat = 8
     var glowing = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         GeometryReader { geo in
+            let fillWidth = max(height, geo.size.width * min(max(value, 0), 1))
             ZStack(alignment: .leading) {
-                Capsule().fill(Color.black.opacity(0.08))
+                Capsule().fill(Theme.ink.opacity(0.09))
                 Capsule()
-                    .fill(LinearGradient(colors: [color.opacity(0.75), color], startPoint: .leading, endPoint: .trailing))
-                    .frame(width: max(height, geo.size.width * min(max(value, 0), 1)))
+                    .fill(LinearGradient(colors: [color.mix(with: .white, by: 0.18), color],
+                                         startPoint: .leading, endPoint: .trailing))
+                    .overlay(alignment: .top) {
+                        // Gloss line along the top of the fill.
+                        Capsule()
+                            .fill(Color.white.opacity(0.38))
+                            .frame(height: max(1, height * 0.3))
+                            .padding(.horizontal, height * 0.35)
+                            .padding(.top, height * 0.14)
+                    }
+                    .overlay {
+                        if glowing && !reduceMotion { shimmer }
+                    }
+                    .clipShape(Capsule())
+                    .frame(width: fillWidth)
                     .shadow(color: glowing ? color.opacity(0.8) : .clear, radius: glowing ? 6 : 0)
             }
         }
         .frame(height: height)
         .animation(.spring(duration: 0.35), value: value)
     }
+
+    /// A soft white band sliding left to right every 1.6 s.
+    private var shimmer: some View {
+        TimelineView(.animation(minimumInterval: 1 / 30)) { timeline in
+            GeometryReader { geo in
+                let period = 1.6
+                let p = CGFloat(timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: period) / period)
+                let band = max(geo.size.width * 0.35, 18)
+                LinearGradient(colors: [.white.opacity(0), .white.opacity(0.6), .white.opacity(0)],
+                               startPoint: .leading, endPoint: .trailing)
+                    .frame(width: band)
+                    .offset(x: -band + (geo.size.width + band * 2) * p)
+            }
+        }
+        .allowsHitTesting(false)
+    }
 }
 
-/// Cream background with softly drifting tier-coloured sparkles (four-point stars, never
-/// circles: nothing round may sit behind a character).
+/// Cream background with soft drifting colour washes (a mesh gradient: no shapes at all) and
+/// slowly rising tier-coloured sparkles (four-point stars, never circles: nothing round may sit
+/// behind a character). Calm, low-alpha decoration only.
 struct PlayfulBackground: View {
+    /// Optional character set whose colour leads the washes; nil mixes all three sets.
+    var set: String? = nil
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 30)) { timeline in
-            Canvas { ctx, size in
-                let t = timeline.date.timeIntervalSinceReferenceDate
-                ctx.fill(Path(CGRect(origin: .zero, size: size)),
-                         with: .linearGradient(Gradient(colors: [Theme.cream, Theme.creamDeep]),
-                                               startPoint: .zero, endPoint: CGPoint(x: 0, y: size.height)))
-                for k in 0..<14 {
-                    let seed = Double(k) * 1.37
-                    let x = (sin(seed * 3.1) * 0.5 + 0.5) * size.width
-                    let speed = 6 + Double(k % 5) * 3
-                    let y = size.height - ((t * speed + seed * 200).truncatingRemainder(dividingBy: size.height + 80)) + 40
-                    let r = 10 + Double(k % 4) * 7
-                    let c = Theme.tierSwiftUI(k % 11 + 1).opacity(0.16)
-                    let centre = CGPoint(x: x, y: y)
-                    var p = Path()
-                    p.move(to: CGPoint(x: x, y: y - r))
-                    p.addQuadCurve(to: CGPoint(x: x + r, y: y), control: centre)
-                    p.addQuadCurve(to: CGPoint(x: x, y: y + r), control: centre)
-                    p.addQuadCurve(to: CGPoint(x: x - r, y: y), control: centre)
-                    p.addQuadCurve(to: CGPoint(x: x, y: y - r), control: centre)
-                    p.closeSubpath()
-                    ctx.fill(p, with: .color(c))
+        TimelineView(.animation(minimumInterval: 1 / 30, paused: reduceMotion)) { timeline in
+            let t: Double = reduceMotion ? 0 : timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 100_000)
+            ZStack {
+                MeshGradient(width: 3, height: 3, points: Self.meshPoints(t), colors: washColors)
+                Canvas { ctx, size in
+                    Self.drawSparkles(&ctx, size: size, t: t)
                 }
             }
         }
         .ignoresSafeArea()
     }
+
+    /// Top corners and the sides carry faint set colours; the bottom row stays creamDeep
+    /// (screens fade their pinned bottom bars into creamDeep).
+    private var washColors: [Color] {
+        let cream = Theme.cream
+        let deep = Theme.creamDeep
+        var lead = Theme.setColor("A")
+        var second = Theme.setColor("B")
+        var third = Theme.setColor("C")
+        if let set {
+            lead = Theme.setColor(set)
+            second = lead.mix(with: Theme.accent, by: 0.35)
+            third = Theme.accent
+        }
+        return [
+            cream.mix(with: lead, by: 0.2), cream, cream.mix(with: second, by: 0.16),
+            cream.mix(with: third, by: 0.12), cream.mix(with: deep, by: 0.35), cream.mix(with: lead, by: 0.1),
+            deep, deep, deep,
+        ]
+    }
+
+    /// Corners fixed; edge midpoints slide along their edges and the centre wanders (about a minute per cycle).
+    private static func meshPoints(_ t: Double) -> [SIMD2<Float>] {
+        let topX = Float(0.5 + 0.14 * sin(t * 0.11))
+        let leftY = Float(0.42 + 0.10 * sin(t * 0.09 + 1.3))
+        let rightY = Float(0.48 + 0.10 * sin(t * 0.10 + 2.1))
+        let midX = Float(0.5 + 0.16 * sin(t * 0.07 + 0.4))
+        let midY = Float(0.46 + 0.10 * cos(t * 0.08 + 0.9))
+        let bottomX = Float(0.5 + 0.12 * sin(t * 0.06 + 2.7))
+        return [
+            SIMD2<Float>(0, 0), SIMD2<Float>(topX, 0), SIMD2<Float>(1, 0),
+            SIMD2<Float>(0, leftY), SIMD2<Float>(midX, midY), SIMD2<Float>(1, rightY),
+            SIMD2<Float>(0, 1), SIMD2<Float>(bottomX, 1), SIMD2<Float>(1, 1),
+        ]
+    }
+
+    private static func drawSparkles(_ ctx: inout GraphicsContext, size: CGSize, t: Double) {
+        let w = Double(size.width)
+        let h = Double(size.height)
+        guard w > 1, h > 1 else { return }
+        // Rising sparkles that twinkle and sway a little.
+        for k in 0..<16 {
+            let seed = Double(k) * 1.37
+            let speed = 5 + Double(k % 5) * 2.6
+            let y = h + 45 - (t * speed + seed * 211).truncatingRemainder(dividingBy: h + 90)
+            let x = (sin(seed * 3.1) * 0.5 + 0.5) * w + sin(t * 0.35 + seed) * 14
+            let twinkle = 0.5 + 0.5 * sin(t * (0.9 + Double(k % 3) * 0.35) + seed * 2)
+            let r = (7 + Double(k % 4) * 4.5) * (0.82 + 0.18 * twinkle)
+            let color = Theme.tierSwiftUI(k % 11 + 1).opacity(0.1 + 0.12 * twinkle)
+            let path = EffectShapes.sparkle(center: CGPoint(x: x, y: y), radius: CGFloat(r), rotation: sin(t * 0.25 + seed) * 0.35)
+            ctx.fill(path, with: .color(color))
+        }
+        // Tiny glints that blink in place.
+        for k in 0..<12 {
+            let seed = Double(k) * 2.71 + 0.5
+            let pulse = max(0, sin(t * (0.6 + Double(k % 4) * 0.2) + seed * 3))
+            if pulse < 0.05 { continue }
+            let x = (sin(seed * 5.3) * 0.5 + 0.5) * w
+            let y = (sin(seed * 7.9 + 1.1) * 0.5 + 0.5) * h
+            let color = k % 2 == 0 ? Color(hex: 0xFFC94D) : Theme.tierSwiftUI(3)
+            let path = EffectShapes.sparkle(center: CGPoint(x: x, y: y), radius: CGFloat(2.5 + 3 * pulse),
+                                            rotation: k % 3 == 0 ? Double.pi / 4 : 0)
+            ctx.fill(path, with: .color(color.opacity(0.4 * pulse)))
+        }
+    }
 }
 
-/// Big rounded action button used across menus.
+/// Big rounded action button used across menus: a raised candy face with an icon tile,
+/// a darker lip it sinks into when pressed, a selection haptic on touch-down and a shine on appear.
 struct BigButton: View {
     let title: String
     var subtitle: String? = nil
     var icon: String
     var tint: Color
     var action: () -> Void
+    @State private var bounces = 0
+
+    var body: some View {
+        let shade = tint.mix(with: .black, by: 0.45)
+        Button {
+            SoundEngine.shared.tap()
+            bounces += 1
+            action()
+        } label: {
+            HStack(spacing: 14) {
+                Image(systemName: icon)
+                    .font(.system(size: 23, weight: .bold))
+                    .symbolEffect(.bounce, value: bounces)
+                    .frame(width: 46, height: 46)
+                    .background {
+                        RoundedRectangle(cornerRadius: 15, style: .continuous)
+                            .fill(LinearGradient(colors: [.white.opacity(0.42), .white.opacity(0.16)],
+                                                 startPoint: .top, endPoint: .bottom))
+                            .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous)
+                                .strokeBorder(Color.white.opacity(0.5), lineWidth: 1))
+                    }
+                    .shadow(color: shade.opacity(0.25), radius: 3, x: 0, y: 2)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.system(size: 21, weight: .heavy, design: .rounded))
+                    if let subtitle {
+                        Text(subtitle).font(.system(size: 13, weight: .medium, design: .rounded)).opacity(0.9)
+                    }
+                }
+                .shadow(color: shade.opacity(0.3), radius: 0, x: 0, y: 1)
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 14, weight: .heavy))
+                    .frame(width: 28, height: 28)
+                    .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.white.opacity(0.2)))
+                    .accessibilityHidden(true)
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 11)
+            .frame(maxWidth: .infinity)
+            .shineOnce(RoundedRectangle(cornerRadius: 22, style: .continuous), delay: shineDelay)
+        }
+        .buttonStyle(ChunkyButtonStyle(tint: tint))
+    }
+
+    /// Buttons stacked together shine one after another rather than all at once.
+    private var shineDelay: Double {
+        let sum = title.unicodeScalars.reduce(0) { (acc: Int, s: Unicode.Scalar) -> Int in acc + Int(s.value) }
+        return 0.35 + Double(sum % 4) * 0.18
+    }
+}
+
+/// A raised, candy-like button: gradient face with gloss and a hairline highlight over a darker
+/// lip; the face sinks into the lip (and brightens a touch) while pressed, with a selection
+/// haptic on touch-down. Non-glass, so it can brighten without a filter.
+struct ChunkyButtonStyle: ButtonStyle {
+    var tint: Color
+    var cornerRadius: CGFloat = 22
+    var depth: CGFloat = 5
+
+    func makeBody(configuration: Configuration) -> some View {
+        let pressed = configuration.isPressed
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let top = tint.mix(with: .white, by: pressed ? 0.3 : 0.2)
+        let bottom = tint.mix(with: .black, by: 0.05)
+        return configuration.label
+            .background {
+                shape
+                    .fill(LinearGradient(colors: [top, tint, bottom], startPoint: .top, endPoint: .bottom))
+                    .overlay {
+                        shape.fill(LinearGradient(stops: [.init(color: .white.opacity(0.32), location: 0),
+                                                          .init(color: .white.opacity(0), location: 0.55)],
+                                                  startPoint: .top, endPoint: .bottom))
+                            .padding(2)
+                    }
+                    .overlay(shape.strokeBorder(Color.white.opacity(0.35), lineWidth: 1))
+            }
+            .scaleEffect(pressed ? 0.985 : 1)
+            .offset(y: pressed ? depth * 0.7 : 0)
+            .padding(.bottom, depth)
+            .background {
+                shape
+                    .fill(tint.mix(with: .black, by: 0.24))
+                    .padding(.top, depth)
+                    .shadow(color: tint.opacity(pressed ? 0.18 : 0.38), radius: pressed ? 4 : 10, x: 0, y: pressed ? 2 : 6)
+            }
+            .animation(.spring(response: 0.22, dampingFraction: 0.6), value: pressed)
+            .onChange(of: pressed) { _, isDown in
+                if isDown { Haptics.shared.select() }
+            }
+    }
+}
+
+/// Press feedback for glass cards and icon buttons: a springy shrink and a 1 pt sink. (No
+/// brightness filter: a filter would render Liquid Glass offscreen and flatten it, and
+/// interactive glass already lights up under the finger.)
+struct PressableStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.95 : 1)
+            .offset(y: configuration.isPressed ? 1 : 0)
+            .animation(.spring(response: 0.26, dampingFraction: 0.58), value: configuration.isPressed)
+    }
+}
+
+/// Small round icon button (pause, close, help): glass with a soft drop shadow; the symbol
+/// bounces on tap.
+struct RoundIconButton: View {
+    let icon: String
+    var label: String = ""
+    var action: () -> Void
+    @State private var taps = 0
 
     var body: some View {
         Button {
             SoundEngine.shared.tap()
             Haptics.shared.select()
-            action()
-        } label: {
-            HStack(spacing: 14) {
-                Image(systemName: icon)
-                    .font(.system(size: 24, weight: .bold))
-                    .frame(width: 46, height: 46)
-                    .background(Circle().fill(.white.opacity(0.35)))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(.system(size: 21, weight: .heavy, design: .rounded))
-                    if let subtitle {
-                        Text(subtitle).font(.system(size: 13, weight: .medium, design: .rounded)).opacity(0.85)
-                    }
-                }
-                Spacer()
-                Image(systemName: "chevron.right").font(.system(size: 16, weight: .bold)).opacity(0.7)
-            }
-            .foregroundStyle(.white)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-            .frame(maxWidth: .infinity)
-            .background(RoundedRectangle(cornerRadius: 22).fill(tint.gradient))
-            .shadow(color: tint.opacity(0.35), radius: 8, y: 4)
-        }
-        .buttonStyle(PressableStyle())
-    }
-}
-
-struct PressableStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .scaleEffect(configuration.isPressed ? 0.96 : 1)
-            .animation(.spring(duration: 0.2), value: configuration.isPressed)
-    }
-}
-
-/// Small round icon button (pause, close, help).
-struct RoundIconButton: View {
-    let icon: String
-    var label: String = ""
-    var action: () -> Void
-    var body: some View {
-        Button {
-            SoundEngine.shared.tap()
+            taps += 1
             action()
         } label: {
             Image(systemName: icon)
                 .font(.system(size: 17, weight: .bold))
                 .foregroundStyle(Theme.ink)
+                .symbolEffect(.bounce, value: taps)
                 .frame(width: 44, height: 44)
                 .glassEffect(.regular.interactive(), in: .circle)
+                .background {
+                    // Behind the glass (not on it), so the glass is never rendered offscreen.
+                    Circle()
+                        .fill(Color.white.opacity(0.25))
+                        .shadow(color: Theme.ink.opacity(0.14), radius: 6, x: 0, y: 3)
+                }
         }
         .buttonStyle(PressableStyle())
         .accessibilityLabel(label.isEmpty ? icon : label)
     }
 }
 
-/// Banner for skill / event messages.
+/// Banner for skill / event messages: tinted glass capsule with an icon tile that pops in,
+/// a shine sweep, and a springy drop-in from the top.
 struct ToastView: View {
     let toast: Toast
+    @State private var popped = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
-        VStack(spacing: 2) {
-            Text(toast.title).font(.system(size: 18, weight: .heavy, design: .rounded))
-            Text(toast.detail).font(.system(size: 13, weight: .semibold, design: .rounded)).opacity(0.9)
+        let tint = Color(hex: toast.tint)
+        HStack(spacing: 10) {
+            Image(systemName: Self.icon(for: toast))
+                .font(.system(size: 16, weight: .black))
+                .foregroundStyle(tint)
+                .frame(width: 32, height: 32)
+                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white))
+                .scaleEffect(popped ? 1 : 0.3)
+                .rotationEffect(.degrees(popped ? 0 : -30))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(toast.title)
+                    .font(.system(size: 17, weight: .heavy, design: .rounded))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                if !toast.detail.isEmpty {
+                    Text(toast.detail)
+                        .font(.system(size: 13, weight: .semibold, design: .rounded))
+                        .opacity(0.92)
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.85)
+                }
+            }
+            .shadow(color: .black.opacity(0.18), radius: 0, x: 0, y: 1)
         }
         .foregroundStyle(.white)
-        .padding(.horizontal, 18)
-        .padding(.vertical, 9)
-        .background(Capsule().fill(Color(hex: toast.tint).gradient))
-        .shadow(color: .black.opacity(0.15), radius: 6, y: 3)
-        .transition(.move(edge: .top).combined(with: .opacity))
+        .padding(.leading, 8)
+        .padding(.trailing, 18)
+        .padding(.vertical, 7)
+        .glassEffect(.regular.tint(tint.opacity(0.88)), in: Capsule())
+        .overlay(Capsule().strokeBorder(Color.white.opacity(0.4), lineWidth: 1))
+        .shineOnce(Capsule(), delay: 0.25)
+        .background {
+            // Coloured glow behind the glass (a blurred sibling, not a shadow on the glass).
+            Capsule().fill(tint.opacity(0.35)).blur(radius: 10).offset(y: 5)
+        }
+        .padding(.horizontal, 16)
+        .accessibilityElement(children: .combine)
+        .transition(Self.entrance)
+        .onAppear {
+            if reduceMotion {
+                popped = true
+            } else {
+                withAnimation(.spring(response: 0.45, dampingFraction: 0.5).delay(0.1)) { popped = true }
+            }
+        }
+    }
+
+    /// Drops in from the top with a little overshoot; leaves by shrinking and fading.
+    private static var entrance: AnyTransition {
+        AnyTransition.asymmetric(
+            insertion: AnyTransition.move(edge: .top)
+                .combined(with: AnyTransition.scale(scale: 0.7, anchor: .top))
+                .combined(with: AnyTransition.opacity),
+            removal: AnyTransition.scale(scale: 0.9).combined(with: AnyTransition.opacity))
+    }
+
+    /// Picks a symbol from the message (toasts carry only title, detail and tint).
+    static func icon(for toast: Toast) -> String {
+        let t = toast.title
+        if t.contains("王冠") { return "crown.fill" }
+        if t.contains("挤出") { return "exclamationmark.triangle.fill" }
+        if t.contains("能量") { return "bolt.fill" }
+        if t.contains("同步") { return "arrow.triangle.2.circlepath" }
+        if t.contains("掉线") { return "wifi.slash" }
+        if t.contains("回来") { return "wifi" }
+        if t.contains("恢复") { return "arrow.uturn.backward" }
+        if t.contains("拍立得") { return "camera.fill" }
+        if t.contains("登场") { return "star.fill" }
+        return "sparkles"
     }
 }
 
@@ -278,7 +507,7 @@ struct GameLayout<Top: View, Bottom: View, Side: View>: View {
         .frame(width: wide ? size.width / 2 - 18 : size.width)
         .offset(x: wide ? size.width / 2 + 18 : 0)
         .padding(.top, wide ? 20 : toastTop)
-        .animation(.spring(duration: 0.3), value: toast)
+        .animation(.spring(response: 0.42, dampingFraction: 0.7), value: toast)
         .allowsHitTesting(false)
     }
 
@@ -354,28 +583,67 @@ struct JarCoachMark: View {
     }
 }
 
-/// First-time hint with a sliding finger.
+/// First-time hint: a finger sliding left and right between two chevrons (the one it heads for
+/// lights up), above a speech bubble whose pointer reaches up to the finger; the whole hint bobs gently.
 struct CoachMark: View {
     let text: String
-    @State private var slide = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        VStack(spacing: 10) {
-            Image(systemName: "hand.point.up.left.fill")
-                .font(.system(size: 44))
-                .foregroundStyle(.white)
-                .shadow(color: .black.opacity(0.3), radius: 4)
-                .offset(x: slide ? 60 : -60)
-                .animation(.easeInOut(duration: 1.1).repeatForever(), value: slide)
-            Text(text)
-                .font(.system(size: 16, weight: .heavy, design: .rounded))
-                .multilineTextAlignment(.center)
-                .foregroundStyle(.white)
-                .padding(.horizontal, 16).padding(.vertical, 10)
-                .background(Capsule().fill(Color.black.opacity(0.55)))
+        TimelineView(.animation(minimumInterval: 1 / 60, paused: reduceMotion)) { timeline in
+            let t: Double = reduceMotion ? 0 : timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 10_000)
+            let arg = t * 2 * Double.pi / 2.2
+            let slide = sin(arg)
+            let heading = cos(arg)   // > 0 moving right, < 0 moving left
+            let bob = sin(t * 2 * Double.pi / 1.8)
+            VStack(spacing: 4) {
+                ZStack {
+                    HStack(spacing: 150) {
+                        Image(systemName: "chevron.compact.left").opacity(0.35 + 0.55 * max(0, -heading))
+                        Image(systemName: "chevron.compact.right").opacity(0.35 + 0.55 * max(0, heading))
+                    }
+                    .font(.system(size: 26, weight: .heavy))
+                    .foregroundStyle(.white)
+                    .shadow(color: .black.opacity(0.25), radius: 3)
+                    Image(systemName: "hand.point.up.left.fill")
+                        .font(.system(size: 44))
+                        .foregroundStyle(.white)
+                        .shadow(color: .black.opacity(0.3), radius: 4, x: 0, y: 2)
+                        .rotationEffect(.degrees(heading * 8))
+                        .offset(x: CGFloat(slide * 60))
+                }
+                .frame(height: 60)
+                VStack(spacing: -1) {
+                    pointer
+                    Text(text)
+                        .font(.system(size: 16, weight: .heavy, design: .rounded))
+                        .multilineTextAlignment(.center)
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 11)
+                        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Self.bubble))
+                }
+                .shadow(color: .black.opacity(0.18), radius: 8, x: 0, y: 4)
+            }
+            .offset(y: CGFloat(bob * 4))
         }
-        .onAppear { slide = true }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(text)
         .allowsHitTesting(false)
         .transition(.opacity)
+    }
+
+    private static var bubble: Color { Theme.ink.opacity(0.86) }
+
+    /// Speech-bubble pointer, pointing up at the finger.
+    private var pointer: some View {
+        Path { p in
+            p.move(to: CGPoint(x: 0, y: 10))
+            p.addLine(to: CGPoint(x: 10, y: 0))
+            p.addLine(to: CGPoint(x: 20, y: 10))
+            p.closeSubpath()
+        }
+        .fill(Self.bubble)
+        .frame(width: 20, height: 10)
     }
 }

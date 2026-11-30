@@ -16,24 +16,39 @@ struct SettingsView: View {
 
     var body: some View {
         Form {
+            Section {
+                profileCard
+                    .listRowBackground(Color.white.opacity(0.75))
+            }
             Section("玩家") {
-                LabeledContent("昵称") {
+                LabeledContent {
                     TextField("昵称", text: $nickname)
                         .multilineTextAlignment(.trailing)
                         .onSubmit { save() }
                         .submitLabel(.done)
+                        .font(.system(size: 16, weight: .semibold, design: .rounded))
+                } label: {
+                    SettingLabel(title: "昵称", icon: "person.fill", tint: Color(hex: 0xFF8A3D))
                 }
-                LabeledContent("段位", value: Rank.title(xp: app.profile.xp))
-                LabeledContent("经验", value: "\(app.profile.xp)")
             }
             Section("声音与震动") {
-                Toggle("音效", isOn: Binding(get: { app.settings.sound }, set: { v in app.updateSettings { $0.sound = v } }))
-                Toggle("背景音乐", isOn: Binding(get: { app.settings.music }, set: { v in app.updateSettings { $0.music = v } }))
-                Toggle("震动反馈", isOn: Binding(get: { app.settings.haptics }, set: { v in app.updateSettings { $0.haptics = v } }))
-                Toggle("温柔模式（关闭危险心跳）", isOn: Binding(get: { app.settings.gentle }, set: { v in app.updateSettings { $0.gentle = v } }))
+                Toggle(isOn: Binding(get: { app.settings.sound }, set: { v in change { $0.sound = v } })) {
+                    SettingLabel(title: "音效", icon: "speaker.wave.2.fill", tint: Color(hex: 0xFF7A59))
+                }
+                Toggle(isOn: Binding(get: { app.settings.music }, set: { v in change { $0.music = v } })) {
+                    SettingLabel(title: "背景音乐", icon: "music.note", tint: Color(hex: 0xFF5FA2))
+                }
+                Toggle(isOn: Binding(get: { app.settings.haptics }, set: { v in change { $0.haptics = v } })) {
+                    SettingLabel(title: "震动反馈", icon: "iphone.radiowaves.left.and.right", tint: Color(hex: 0x8F7BEA))
+                }
+                Toggle(isOn: Binding(get: { app.settings.gentle }, set: { v in change { $0.gentle = v } })) {
+                    SettingLabel(title: "温柔模式（关闭危险心跳）", icon: "heart.fill", tint: Color(hex: 0x5CC46B))
+                }
             }
             Section {
-                Toggle("显示等级数字", isOn: Binding(get: { app.settings.tierNumbers }, set: { v in app.updateSettings { $0.tierNumbers = v } }))
+                Toggle(isOn: Binding(get: { app.settings.tierNumbers }, set: { v in change { $0.tierNumbers = v } })) {
+                    SettingLabel(title: "显示等级数字", icon: "number", tint: Color(hex: 0x4CB6E8))
+                }
             } header: {
                 Text("显示")
             } footer: {
@@ -41,17 +56,24 @@ struct SettingsView: View {
             }
             Section("联机") {
                 HStack {
-                    Text("服务器")
+                    SettingLabel(title: "服务器", icon: "network", tint: Color(hex: 0x45B5D6))
                     Spacer()
-                    switch serverOK {
-                    case .none: ProgressView()
-                    case .some(true): Label("正常", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
-                    case .some(false): Label("无法连接", systemImage: "xmark.circle.fill").foregroundStyle(.red)
-                    }
+                    serverStatus
                 }
             }
             Section("帮助") {
-                Button("重新查看玩法说明") { app.showTutorial = true }
+                Button {
+                    SoundEngine.shared.tap()
+                    app.showTutorial = true
+                } label: {
+                    HStack {
+                        SettingLabel(title: "重新查看玩法说明", icon: "questionmark", tint: Theme.accent)
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(Theme.ink.opacity(0.3))
+                    }
+                }
             }
             Section {
                 Text("角色图片由玩家提供，仅供个人娱乐。所有音乐、音效与特效均为程序生成。")
@@ -59,12 +81,81 @@ struct SettingsView: View {
                 LabeledContent("版本", value: Self.version)
             }
         }
+        .tint(Theme.accent)
         .scrollContentBackground(.hidden)
         .background(PlayfulBackground())
         .navigationTitle("设置")
         .onAppear { nickname = app.nickname }
         .onDisappear { save() }
         .task { await checkServer() }
+    }
+
+    /// The player's crown (the set they played last) as a 3D figure, name, rank and XP.
+    private var profileCard: some View {
+        let xp = app.profile.xp
+        let green = Color(hex: 0x5CC46B)
+        return HStack(spacing: 14) {
+            if let crown = Catalog.shared.crown(of: app.profile.lastSet) {
+                Character3DView(crown, interactive: true, autoSpin: true)
+                    .frame(width: 84, height: 84)
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                Text(app.nickname)
+                    .font(.system(size: 19, weight: .heavy, design: .rounded))
+                    .lineLimit(1)
+                Text(Rank.title(xp: xp))
+                    .font(.system(size: 13, weight: .heavy, design: .rounded))
+                    .foregroundStyle(Color(hex: 0x3E9B4F))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Capsule().fill(green.opacity(0.16)))
+                MeterBar(value: Rank.progress(xp: xp), color: green, height: 8)
+                HStack(spacing: 4) {
+                    Text("经验")
+                    CountUpText(value: xp, font: .system(size: 12, weight: .heavy, design: .rounded),
+                                color: Theme.ink.opacity(0.8))
+                    Text(Rank.toNext(xp: xp).map { "· 再获得 \($0) 经验升级" } ?? "· 已达到最高段位")
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                }
+                .font(.system(size: 12, weight: .medium, design: .rounded))
+                .foregroundStyle(Theme.ink.opacity(0.6))
+            }
+        }
+        .foregroundStyle(Theme.ink)
+        .padding(.vertical, 4)
+    }
+
+    @ViewBuilder
+    private var serverStatus: some View {
+        switch serverOK {
+        case .none:
+            ProgressView()
+        case .some(true):
+            Label("正常", systemImage: "checkmark.circle.fill")
+                .foregroundStyle(.green)
+                .transition(.scale.combined(with: .opacity))
+        case .some(false):
+            HStack(spacing: 10) {
+                Label("无法连接", systemImage: "xmark.circle.fill")
+                    .foregroundStyle(.red)
+                Button("重试") {
+                    SoundEngine.shared.tap()
+                    serverOK = nil
+                    Task { await checkServer() }
+                }
+                .buttonStyle(.borderless)
+                .font(.system(size: 14, weight: .bold, design: .rounded))
+            }
+            .transition(.scale.combined(with: .opacity))
+        }
+    }
+
+    /// Saves a setting with a tick of feedback (the haptic follows the new setting).
+    private func change(_ edit: (inout Settings) -> Void) {
+        app.updateSettings(edit)
+        SoundEngine.shared.tap()
+        Haptics.shared.select()
     }
 
     private func save() {
@@ -77,10 +168,33 @@ struct SettingsView: View {
         guard let url = URL(string: app.settings.serverURL + "/api/health") else { serverOK = false; return }
         var req = URLRequest(url: url)
         req.timeoutInterval = 6
+        let ok: Bool
         if let (_, resp) = try? await URLSession.shared.data(for: req), (resp as? HTTPURLResponse)?.statusCode == 200 {
-            serverOK = true
+            ok = true
         } else {
-            serverOK = false
+            ok = false
+        }
+        withAnimation(.spring(response: 0.4, dampingFraction: 0.7)) { serverOK = ok }
+    }
+}
+
+/// A settings row title with a small tinted symbol tile, as in the system Settings app.
+private struct SettingLabel: View {
+    let title: String
+    let icon: String
+    let tint: Color
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon)
+                .font(.system(size: 14, weight: .bold))
+                .foregroundStyle(.white)
+                .frame(width: 30, height: 30)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(tint.gradient))
+                .accessibilityHidden(true)
+            Text(title)
+                .font(.system(size: 16, weight: .semibold, design: .rounded))
+                .foregroundStyle(Theme.ink)
         }
     }
 }

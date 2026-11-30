@@ -15,26 +15,33 @@ import UIKit
 /// - `interactive`: a horizontal drag spins the figures (with inertia; the idle motion resumes about
 ///   1.5 s later) and tapping a figure makes it hop.
 /// - `celebrate`: every figure hops once shortly after it appears (victory card).
+/// - `lowPower`: 30 fps with lighter antialiasing, for a figure that stays on screen beside the
+///   running game (the in-game mascot).
 /// - While a model loads, or if one is missing or fails to load, the 2D pictures are shown instead.
 struct Character3DView: View {
     private let characters: [CharacterInfo]
     private let interactive: Bool
     private let autoSpin: Bool
     private let celebrate: Bool
+    private let lowPower: Bool
 
-    init(_ characters: [CharacterInfo], interactive: Bool = true, autoSpin: Bool = true, celebrate: Bool = false) {
+    init(_ characters: [CharacterInfo], interactive: Bool = true, autoSpin: Bool = true, celebrate: Bool = false,
+         lowPower: Bool = false) {
         self.characters = characters
         self.interactive = interactive
         self.autoSpin = autoSpin
         self.celebrate = celebrate
+        self.lowPower = lowPower
     }
 
-    init(_ info: CharacterInfo, interactive: Bool = true, autoSpin: Bool = true, celebrate: Bool = false) {
-        self.init([info], interactive: interactive, autoSpin: autoSpin, celebrate: celebrate)
+    init(_ info: CharacterInfo, interactive: Bool = true, autoSpin: Bool = true, celebrate: Bool = false,
+         lowPower: Bool = false) {
+        self.init([info], interactive: interactive, autoSpin: autoSpin, celebrate: celebrate, lowPower: lowPower)
     }
 
     var body: some View {
-        FigureStageView(characters: characters, interactive: interactive, autoSpin: autoSpin, celebrate: celebrate)
+        FigureStageView(characters: characters, interactive: interactive, autoSpin: autoSpin, celebrate: celebrate,
+                        lowPower: lowPower)
             // Other characters make a new stage: a fresh scene and a fresh loading state.
             .id(characters.map { (info: CharacterInfo) -> Int in info.id })
             .accessibilityElement(children: .ignore)
@@ -69,6 +76,7 @@ private struct FigureStageView: View {
     let interactive: Bool
     let autoSpin: Bool
     let celebrate: Bool
+    let lowPower: Bool
 
     /// SceneKit has drawn its first frames: the 2D pictures fade out.
     @State private var ready = false
@@ -78,11 +86,12 @@ private struct FigureStageView: View {
     /// Rendering only runs while the view is on screen.
     @State private var onScreen = false
 
-    init(characters: [CharacterInfo], interactive: Bool, autoSpin: Bool, celebrate: Bool) {
+    init(characters: [CharacterInfo], interactive: Bool, autoSpin: Bool, celebrate: Bool, lowPower: Bool) {
         self.characters = characters
         self.interactive = interactive
         self.autoSpin = autoSpin
         self.celebrate = celebrate
+        self.lowPower = lowPower
     }
 
     var body: some View {
@@ -95,6 +104,7 @@ private struct FigureStageView: View {
                                     interactive: interactive,
                                     autoSpin: autoSpin,
                                     celebrate: celebrate,
+                                    lowPower: lowPower,
                                     active: onScreen,
                                     onReady: { ready = true })
                         .opacity(ready ? 1 : 0)
@@ -142,6 +152,7 @@ private struct FigureSceneView: UIViewRepresentable {
     let interactive: Bool
     let autoSpin: Bool
     let celebrate: Bool
+    let lowPower: Bool
     let active: Bool
     let onReady: () -> Void
 
@@ -153,6 +164,7 @@ private struct FigureSceneView: UIViewRepresentable {
         let view = FigureSCNView(frame: .zero, options: nil)
         let stage: FigureStage = context.coordinator
         stage.onReady = onReady
+        stage.lowPower = lowPower
         stage.update(interactive: interactive, autoSpin: autoSpin, celebrate: celebrate, active: false)
         stage.install(in: view, characters: characters)
         stage.update(interactive: interactive, autoSpin: autoSpin, celebrate: celebrate, active: active)
@@ -226,6 +238,8 @@ private final class FigureStage: NSObject, UIGestureRecognizerDelegate {
     static let idleDelay: Double = 1.5
 
     var onReady: (() -> Void)?
+    /// 30 fps and 2× multisampling instead of 60 fps and 4× (set before `install`).
+    var lowPower = false
 
     private weak var view: FigureSCNView?
     private let scene = SCNScene()
@@ -285,8 +299,8 @@ private final class FigureStage: NSObject, UIGestureRecognizerDelegate {
 
         view.backgroundColor = .clear
         view.isOpaque = false
-        view.antialiasingMode = .multisampling4X
-        view.preferredFramesPerSecond = 60
+        view.antialiasingMode = lowPower ? .multisampling2X : .multisampling4X
+        view.preferredFramesPerSecond = lowPower ? 30 : 60
         view.autoenablesDefaultLighting = false
         view.allowsCameraControl = false
         view.isPlaying = false

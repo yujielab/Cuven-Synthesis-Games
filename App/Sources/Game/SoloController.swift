@@ -25,6 +25,14 @@ final class SoloController: JarSceneDriver {
     private(set) var report: GameReport?
     private(set) var drops = 0
     private(set) var bestChain = 0
+    /// Whole seconds of line immunity left (守护 / 拍立得), for the HUD.
+    private(set) var shieldSeconds = 0
+    /// The 3D hero entrance over the jar while it plays.
+    private(set) var heroShowcase: HeroShowcase?
+    /// The "新角色收录！" card on screen.
+    private(set) var discovery: Discovery?
+    /// The latest merge chain (2+), flashed in the HUD for a moment.
+    private(set) var combo: ComboFlash?
     var paused = false
 
     @ObservationIgnored private var aimX: Double = 180
@@ -38,6 +46,9 @@ final class SoloController: JarSceneDriver {
     @ObservationIgnored private var queuedRelease: Double?
     /// Seconds of slow motion left after a big chain (4 连+), so the moment lands.
     @ObservationIgnored private var hitStop: Double = 0
+    @ObservationIgnored private var showcaseClock: Double = 0
+    @ObservationIgnored private var comboClock: Double = 0
+    @ObservationIgnored private var discoveries = DiscoveryFeed()
 
     init(set: String, daily: Bool = false, app: AppModel) {
         self.set = set
@@ -60,6 +71,8 @@ final class SoloController: JarSceneDriver {
             heroMeter = g.heroMeter
             // Tiers made before the save still unlock album entries at game over.
             madeTiers = g.tiersMade.sorted()
+            // Characters made before the save were announced then: not again.
+            discoveries.markKnown(madeTiers.compactMap { (t: Int) -> CharacterInfo? in Catalog.shared.character(set: set, tier: t) })
             scene.sync(g.world.bodies)
             show("已恢复上一局", "继续加油!")
         }
@@ -95,6 +108,12 @@ final class SoloController: JarSceneDriver {
         bestChain = 0
         heroMeter = 0
         danger = 0
+        shieldSeconds = 0
+        heroShowcase = nil
+        combo = nil
+        discovery = nil
+        // The abandoned run was not recorded: its characters are still new to the album.
+        discoveries.clear(forget: true)
         scene.aimEnabled = true
         refreshHeld()
     }
@@ -111,6 +130,7 @@ final class SoloController: JarSceneDriver {
     // MARK: JarSceneDriver
 
     func jarTick(_ dt: Double) {
+        tickPresentation(dt)
         guard !paused, !isOver else { return }
         let wasReady = game.canDrop
         let events = game.advance(hitStop > 0 ? dt * 0.35 : dt)
@@ -133,6 +153,8 @@ final class SoloController: JarSceneDriver {
         let d = (game.dangerProgress * 20).rounded() / 20
         if d != danger { danger = d }
         immunity = game.immunity
+        let shield = game.immunity > 0 ? Int(game.immunity.rounded(.up)) : 0
+        if shield != shieldSeconds { shieldSeconds = shield }
         scene.dangerLevel = danger
         if danger > 0, app?.settings.gentle == false {
             heartbeatClock -= dt
@@ -152,6 +174,28 @@ final class SoloController: JarSceneDriver {
                 jarRelease(x: Double.random(in: 20...340))
             }
         }
+    }
+
+    /// HUD extras: the hero layer and combo flash run on (also while paused or over, so they
+    /// always clear); discovery cards wait while paused.
+    private func tickPresentation(_ dt: Double) {
+        if heroShowcase != nil {
+            showcaseClock -= dt
+            if showcaseClock <= 0 { heroShowcase = nil }
+        }
+        if combo != nil {
+            comboClock -= dt
+            if comboClock <= 0 { combo = nil }
+        }
+        guard !paused, !isOver else { return }
+        let card = discoveries.tick(dt)
+        if card?.id != discovery?.id { discovery = card }
+    }
+
+    /// Announces a first-time character (per the saved profile).
+    private func discover(tier: Int) {
+        guard let app, let c = Catalog.shared.character(set: set, tier: tier) else { return }
+        discoveries.offer(c, captured: false, profile: app.profile)
     }
 
     func jarAim(x: Double) {
@@ -177,6 +221,9 @@ final class SoloController: JarSceneDriver {
         for e in game.callHero() { handle(e) }
         scene.heroCutIn(character: crown, title: "\(crown.name) 登场!", subtitle: skill.soloText,
                         color: UIColor(Theme.setColor(set)))
+        heroShowcase = HeroShowcase(character: crown, skillTitle: skill.title, color: Theme.setColor(set),
+                                    jarFrame: scene.hostFrameInWindow)
+        showcaseClock = HeroShowcase.duration
         SoundEngine.shared.hero()
         Haptics.shared.hero()
         app?.updateProfile { $0.heroesCalled += 1 }
@@ -195,8 +242,15 @@ final class SoloController: JarSceneDriver {
             switch w {
             case .merged(let m):
                 madeTiers.append(m.tier)
+                discover(tier: m.tier)
                 if m.chain >= 4 { hitStop = 0.3 }
-            case .bubblePopped(_, _, let t, _, _, _): madeTiers.append(t)
+                if m.chain >= 2 {
+                    combo = ComboFlash(chain: m.chain, owner: 0)
+                    comboClock = ComboFlash.duration
+                }
+            case .bubblePopped(_, _, let t, _, _, _):
+                madeTiers.append(t)
+                discover(tier: t)
             case .skill(let s):
                 let t = Feedback.skillToast(s, ownerSets: [set], solo: true)
                 show(t.title, t.detail)
@@ -220,6 +274,11 @@ final class SoloController: JarSceneDriver {
     private func finish() {
         isOver = true
         clearSave()
+        // The result card lists the new characters; the HUD extras give way to it.
+        discoveries.clear(forget: false)
+        discovery = nil
+        heroShowcase = nil
+        combo = nil
         scene.aimEnabled = false
         scene.setHeld(tier: nil, owner: 0, x: aimX)
         // A new record ends on a celebration, matching the 新纪录! headline.

@@ -44,6 +44,12 @@ final class VersusController: JarSceneDriver {
     /// Latest emote bubble to show (seat + emoji).
     private(set) var emote: (seat: Int, text: String)?
     static let emotes = ["👋", "😆", "😭", "😤", "👍", "🙏"]
+    /// The 3D hero entrance over the jar while it plays (either seat).
+    private(set) var heroShowcase: HeroShowcase?
+    /// The "新角色收录！" card on screen (my own new characters and trophies).
+    private(set) var discovery: Discovery?
+    /// The latest merge chain (2+), flashed in the HUD for a moment.
+    private(set) var combo: ComboFlash?
     var paused = false
 
     @ObservationIgnored private weak var app: AppModel?
@@ -71,6 +77,9 @@ final class VersusController: JarSceneDriver {
     @ObservationIgnored private var statsMatchId = -1
     /// A "对手掉线了" notice was shown and not yet answered by "对手回来了".
     @ObservationIgnored private var peerAway = false
+    @ObservationIgnored private var showcaseClock: Double = 0
+    @ObservationIgnored private var comboClock: Double = 0
+    @ObservationIgnored private var discoveries = DiscoveryFeed()
 
     var sets: [String] { setup.sets }
     var names: [String] { setup.names }
@@ -172,6 +181,7 @@ final class VersusController: JarSceneDriver {
     // MARK: JarSceneDriver
 
     func jarTick(_ dt: Double) {
+        tickPresentation(dt)
         if toast != nil {
             toastClock -= dt
             if toastClock <= 0 { toast = nil }
@@ -197,6 +207,29 @@ final class VersusController: JarSceneDriver {
         }
         scene.sync(match.world.bodies)
         if phase != match.phase || scores != match.scores || heroMeter != match.heroMeter { refreshHUD() }
+    }
+
+    /// HUD extras: the hero layer and combo flash always run on (so they clear); discovery
+    /// cards wait while paused.
+    private func tickPresentation(_ dt: Double) {
+        if heroShowcase != nil {
+            showcaseClock -= dt
+            if showcaseClock <= 0 { heroShowcase = nil }
+        }
+        if combo != nil {
+            comboClock -= dt
+            if comboClock <= 0 { combo = nil }
+        }
+        guard !paused, !finished else { return }
+        // A card covers the HUD (turn banner and countdown): none starts while I aim.
+        let card = discoveries.tick(dt, startNew: !isMyTurn)
+        if card?.id != discovery?.id { discovery = card }
+    }
+
+    /// Announces a first-time character (per the saved profile).
+    private func discover(_ c: CharacterInfo?, captured: Bool) {
+        guard let app, let c else { return }
+        discoveries.offer(c, captured: captured, profile: app.profile)
     }
 
     private func beginTurnIfReady() {
@@ -381,6 +414,12 @@ final class VersusController: JarSceneDriver {
             if let crown = Catalog.shared.crown(of: sets[seat]) {
                 scene.heroCutIn(character: crown, title: "\(crown.name) 登场!", subtitle: skill.versusText,
                                 color: Theme.seatColor(seat == localSeat ? 0 : 1))
+                let mine = seat == localSeat
+                heroShowcase = HeroShowcase(character: crown, skillTitle: skill.title, color: Theme.setColor(sets[seat]),
+                                            caller: mine ? "我方主角" : "对手主角",
+                                            callerColor: Theme.seatSwiftUI(mine ? 0 : 1),
+                                            jarFrame: scene.hostFrameInWindow)
+                showcaseClock = HeroShowcase.duration
             }
             SoundEngine.shared.hero()
             Haptics.shared.hero()
@@ -449,19 +488,31 @@ final class VersusController: JarSceneDriver {
         switch w {
         case .merged(let m):
             bestChain[m.owner] = max(bestChain[m.owner], m.chain)
-            if m.owner == localSeat { madeTiers.append(m.tier) }
+            if m.chain >= 2 {
+                combo = ComboFlash(chain: m.chain, owner: m.owner)
+                comboClock = ComboFlash.duration
+            }
+            if m.owner == localSeat {
+                madeTiers.append(m.tier)
+                discover(Catalog.shared.character(set: sets[localSeat], tier: m.tier), captured: false)
+            }
             if m.captured {
                 captures[m.owner] += 1
                 if m.owner == localSeat, let c = Catalog.shared.character(set: sets[opponentSeat], tier: m.tier - 1) {
                     capturedChars.append(c)
+                    discover(c, captured: true)
                 }
             }
         case .bubblePopped(_, _, let tier, let prev, let owner, _):
-            if owner == localSeat { madeTiers.append(tier) }
+            if owner == localSeat {
+                madeTiers.append(tier)
+                discover(Catalog.shared.character(set: sets[localSeat], tier: tier), captured: false)
+            }
             if prev != owner {
                 captures[owner] += 1
                 if owner == localSeat, let c = Catalog.shared.character(set: sets[opponentSeat], tier: max(tier - 1, 1)) {
                     capturedChars.append(c)
+                    discover(c, captured: true)
                 }
             }
         case .skill(let s):
@@ -475,6 +526,7 @@ final class VersusController: JarSceneDriver {
                         if let b = match.world.body(id: id), b.tier > 0,
                            let c = Catalog.shared.character(set: sets[opponentSeat], tier: b.tier) {
                             capturedChars.append(c)
+                            discover(c, captured: true)
                         }
                     }
                 }
@@ -513,7 +565,12 @@ final class VersusController: JarSceneDriver {
             madeTiers = []
             capturedChars = []
             turnAnnounced = -1
+            // The last match was recorded: the profile now knows its characters.
+            discoveries.clear(forget: true)
+            discovery = nil
         }
+        heroShowcase = nil
+        combo = nil
         begunPly = -1
         aiTask?.cancel()
         aiTask = nil
@@ -525,6 +582,11 @@ final class VersusController: JarSceneDriver {
     // MARK: End
 
     private func finish(winner w: Int?) {
+        // The result card lists the new characters; the HUD extras give way to it.
+        discoveries.clear(forget: false)
+        discovery = nil
+        heroShowcase = nil
+        combo = nil
         scene.aimEnabled = false
         scene.setHeld(tier: nil, owner: 0, x: aimX)
         refreshHUD()

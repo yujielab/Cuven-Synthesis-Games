@@ -140,6 +140,9 @@ enum Theme {
         }
     }
 
+    /// The set colour for SpriteKit (files that do not import SwiftUI).
+    static func setUIColor(_ set: String) -> UIColor { UIColor(setColor(set)) }
+
     static func setShortName(_ set: String) -> String {
         switch set {
         case "A": "睡衣派对"
@@ -154,6 +157,46 @@ enum Theme {
         case "B": "🎃"
         default: "🍜"
         }
+    }
+
+    // MARK: Shared UI style (type, gradients, celebration palettes)
+
+    static let gold = Color(hex: 0xF5B700)
+    static let leaf = Color(hex: 0x5CC46B)
+
+    /// The app's rounded type at a fixed size.
+    static func rounded(_ size: CGFloat, _ weight: Font.Weight = .bold) -> Font {
+        .system(size: size, weight: weight, design: .rounded)
+    }
+
+    /// Orange → pink, as on the home title.
+    static var titleGradient: LinearGradient {
+        LinearGradient(colors: [Color(hex: 0xFF8A3D), Color(hex: 0xFF5FA2)], startPoint: .leading, endPoint: .trailing)
+    }
+
+    /// A raised, candy-like face for a tinted surface: lighter at the top, the tint below.
+    static func faceGradient(_ tint: Color) -> LinearGradient {
+        LinearGradient(colors: [tint.mix(with: .white, by: 0.22), tint, tint.mix(with: .black, by: 0.06)],
+                       startPoint: .top, endPoint: .bottom)
+    }
+
+    /// Diagonal wash in a set's colour (cards, headers, banners).
+    static func setGradient(_ set: String) -> LinearGradient {
+        let c = setColor(set)
+        return LinearGradient(colors: [c.mix(with: .white, by: 0.35), c], startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
+
+    /// Confetti / sparkle colours: a set's colour plus the brightest tier colours (all three sets when nil).
+    static func celebrationColors(_ set: String? = nil) -> [Color] {
+        var colors: [Color] = [3, 4, 5, 6, 7, 8, 11].map { (tier: Int) -> Color in tierSwiftUI(tier) }
+        if let set {
+            let lead = setColor(set)
+            colors.insert(lead, at: 0)
+            colors.insert(lead.mix(with: .white, by: 0.3), at: 1)
+        } else {
+            colors += ["A", "B", "C"].map { (s: String) -> Color in setColor(s) }
+        }
+        return colors
     }
 }
 
