@@ -18,7 +18,7 @@ struct TutorialView: View {
                                  text: "两人往同一个罐子里轮流投。你的当前和下一只都看得见，点一下就能交换，二选一投下去。",
                                  demo: AnyView(TurnDemo())).tag(1)
                     TutorialPage(title: "你回合的合成都归你",
-                                 text: "合掉对手的角色，就是把他的分抢过来。被挤出顶线的角色，分数归对方。",
+                                 text: "合掉对手的角色，就是把他的分抢过来；被挤出顶线的角色，分数归对方。每人 30 回合，最后罐子里你的角色加上抢到的分，谁多谁赢！",
                                  demo: AnyView(CaptureDemo())).tag(2)
                     TutorialPage(title: "技能和主角登场",
                                  text: "有些角色合成出来会放技能。被抢得越多，主角能量涨得越快——满了就呼叫主角大逆转！",
