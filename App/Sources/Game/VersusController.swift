@@ -13,8 +13,10 @@ final class VersusController: JarSceneDriver {
 
     let opponent: Opponent
     let scene: JarScene
-    private(set) var localSeat: Int
-    private(set) var match: Match
+    /// Turn bookkeeping (shared, unit-tested logic in MergeCore).
+    private(set) var session: VersusSession
+    var match: Match { session.match }
+    var localSeat: Int { session.localSeat }
     private(set) var matchNumber = 1
 
     // HUD state
@@ -27,9 +29,9 @@ final class VersusController: JarSceneDriver {
     private(set) var useNext = false
     private(set) var timeLeft: Double = 12
     private(set) var toast: Toast?
-    private(set) var finished = false
-    private(set) var winner: Int?
-    private(set) var forfeitLoser: Int?
+    var finished: Bool { session.finished }
+    var winner: Int? { session.winner }
+    var forfeitLoser: Int? { session.forfeitLoser }
     private(set) var report: GameReport?
     private(set) var opponentThinking = false
     private(set) var rematchVotes: Set<Int> = []
@@ -51,9 +53,6 @@ final class VersusController: JarSceneDriver {
     @ObservationIgnored private var aiClock: Double = 0
     @ObservationIgnored private var aiHeroDone = false
     @ObservationIgnored private var remoteAimX: Double?
-    @ObservationIgnored private var dropSeat: Int?
-    @ObservationIgnored private var dropPly: Int?
-    @ObservationIgnored private var pendingResults: [Int: MatchSnapshot] = [:]
     @ObservationIgnored private var madeTiers: [Int] = []
     @ObservationIgnored private var capturedChars: [CharacterInfo] = []
     @ObservationIgnored private var toastClock: Double = 0
@@ -75,14 +74,13 @@ final class VersusController: JarSceneDriver {
     init(mySet: String, level: AILevel, app: AppModel) {
         self.app = app
         opponent = .ai(level)
-        localSeat = 0
         let aiSet = ["A", "B", "C"].filter { $0 != mySet }.randomElement() ?? "B"
         let setup = MatchSetup(seed: UInt32.random(in: 1...UInt32.max), firstSeat: Int.random(in: 0...1),
                                sets: [mySet, aiSet], names: [app.nickname, "电脑 · \(level.title)"],
                                turnsEach: DebugLaunch.turns ?? 30)
-        let m = Match(setup: setup)
-        match = m
-        scene = JarScene(config: m.world.config, ownerSets: setup.sets, versus: true)
+        let sess = VersusSession(setup: setup, localSeat: 0, networked: false)
+        session = sess
+        scene = JarScene(config: sess.match.world.config, ownerSets: setup.sets, versus: true)
         scene.driver = self
         scene.showTierNumbers = app.settings.tierNumbers
         scene.localSeat = 0
@@ -92,15 +90,17 @@ final class VersusController: JarSceneDriver {
     init(client: RoomClient, setup: MatchSetup, matchId: Int, app: AppModel) {
         self.app = app
         opponent = .online(client)
-        localSeat = client.seat ?? 0
-        let m = Match(setup: setup)
-        match = m
+        let sess = VersusSession(setup: setup, localSeat: client.seat ?? 0, matchId: matchId, networked: true)
+        session = sess
         matchNumber = matchId
-        scene = JarScene(config: m.world.config, ownerSets: setup.sets, versus: true)
+        scene = JarScene(config: sess.match.world.config, ownerSets: setup.sets, versus: true)
         scene.driver = self
         scene.showTierNumbers = app.settings.tierNumbers
-        scene.localSeat = localSeat
-        client.onMessage = { [weak self] m in self?.onServer(m) }
+        scene.localSeat = sess.localSeat
+        client.onMessage = { [weak self] m in
+            guard let self else { return }
+            self.apply(self.session.receive(m))
+        }
         beginTurn()
     }
 
@@ -156,7 +156,7 @@ final class VersusController: JarSceneDriver {
         case .aiming:
             tickAiming(dt)
         case .simulating, .heroing:
-            for e in match.advance(dt) { handle(e) }
+            apply(session.advance(dt))
             if match.phase == .aiming && phase != .aiming { beginTurnIfReady() }
         case .finished:
             break
@@ -216,13 +216,9 @@ final class VersusController: JarSceneDriver {
     func jarRelease(x: Double) {
         guard isMyTurn else { return }
         aimX = x
-        let x = scene.heldX
-        let ply = match.ply
-        let choice = useNext
-        guard match.drop(x: x, useNext: choice) != nil else { return }
-        dropSeat = localSeat
-        dropPly = ply
-        client?.send(.drop(ply: ply, x: x, useNext: choice))
+        let out = session.localDrop(x: scene.heldX, useNext: useNext)
+        guard !out.events.isEmpty else { return }
+        apply(out)
         afterDrop()
     }
 
@@ -239,22 +235,15 @@ final class VersusController: JarSceneDriver {
 
     func callHero() {
         guard canCallHero else { return }
-        client?.send(.hero(ply: match.ply))
-        performHero()
-    }
-
-    private func performHero() {
-        let seat = match.currentSeat
-        let events = match.callHero()
-        guard !events.isEmpty else { return }
-        heroes[seat] += 1
-        for e in events { handle(e) }
+        let out = session.localHero()
+        guard !out.events.isEmpty else { return }
+        heroes[localSeat] += 1
+        apply(out)
         refreshHUD()
         scene.aimEnabled = false
     }
 
     private func afterDrop() {
-        if let seat = dropSeat, seat != localSeat { scene.markDrop(x: scene.heldX, owner: seat) }
         SoundEngine.shared.drop()
         scene.setHeld(tier: nil, owner: 0, x: aimX)
         scene.aimEnabled = false
@@ -291,7 +280,12 @@ final class VersusController: JarSceneDriver {
         guard let d = aiDecision, aiClock > 0.7 else { return }
         if d.hero && !aiHeroDone {
             aiHeroDone = true
-            performHero()
+            let seat = match.currentSeat
+            if seat == localSeat {
+                callHero()   // autoplay of the local seat (screenshots)
+            } else {
+                apply(session.remoteHero(seat: seat, ply: match.ply))
+            }
             return
         }
         // Show the AI choosing its piece and aiming, then drop.
@@ -299,9 +293,13 @@ final class VersusController: JarSceneDriver {
         if scene.heldTier != tier { scene.setHeld(tier: tier, owner: match.currentSeat, x: scene.heldX) }
         scene.glideHeld(to: d.move.x, bodies: match.world.bodies)
         if aiClock > 1.3 && abs(scene.heldX - match.world.config.clampDropX(d.move.x, tier: max(tier, 1))) < 1.5 {
-            dropSeat = match.currentSeat
-            dropPly = match.ply
-            if match.drop(x: d.move.x, useNext: d.move.useNext) != nil { afterDrop() }
+            let seat = match.currentSeat
+            if seat == localSeat {
+                useNext = d.move.useNext
+                jarRelease(x: d.move.x)   // autoplay of the local seat (screenshots)
+            } else {
+                apply(session.remoteDrop(seat: seat, ply: match.ply, x: d.move.x, useNext: d.move.useNext))
+            }
         }
     }
 
@@ -343,8 +341,49 @@ final class VersusController: JarSceneDriver {
                 Haptics.shared.success()
             }
         case .finished:
-            // Use the current state: an authoritative snapshot may have just been applied.
-            finish(winner: match.winner)
+            break   // reported by the session as a notice (after authoritative results)
+        }
+    }
+
+    /// Sends outgoing messages, plays events and reacts to session notices.
+    private func apply(_ out: SessionOutput) {
+        if let c = client { for m in out.send { c.send(m) } }
+        for e in out.events { handle(e) }
+        for n in out.notices { notice(n) }
+        refreshHUD()
+    }
+
+    private func notice(_ n: SessionNotice) {
+        switch n {
+        case .opponentAim(let x):
+            remoteAimX = x
+        case let .opponentDrop(seat, x, tier):
+            scene.markDrop(x: x, owner: seat)
+            _ = tier
+            afterDrop()
+        case .opponentHero(let seat):
+            heroes[seat] += 1
+            scene.aimEnabled = false
+        case .rebuilt:
+            onRebuilt()
+        case .corrected:
+            scene.sync(match.world.bodies)
+            if match.phase == .aiming && !finished && phase != .aiming { beginTurn() }
+        case .needResync:
+            show("同步中…", "正在和对手重新对齐", tint: 0x8A8A8A)
+            client?.resync()
+        case .forfeit:
+            break
+        case .rematchVote(let seat):
+            rematchVotes.insert(seat)
+        case let .emote(seat, id):
+            showEmote(seat: seat, id: id)
+            Haptics.shared.select()
+        case let .peer(_, connected):
+            if !connected { show("对手掉线了", "等待对方重连（60 秒）", tint: 0x8A8A8A) }
+            else { show("对手回来了", "继续对战!", tint: 0x5CC46B) }
+        case .finished(let w):
+            finish(winner: w)
         }
     }
 
@@ -381,136 +420,43 @@ final class VersusController: JarSceneDriver {
     }
 
     private func onTurnEnded(ply: Int, bonus: Bool) {
-        let seat = dropSeat
-        let p = dropPly ?? (ply - 1)
-        dropSeat = nil
-        dropPly = nil
-        if let c = client {
-            if seat == localSeat {
-                c.send(.result(ply: p, snapshot: match.snapshot()))
-            } else if let snap = pendingResults.removeValue(forKey: p) {
-                match.apply(snap)
-            }
-        }
+        _ = ply
         if bonus { show("拍立得!", "\(match.currentSeat == localSeat ? "你" : "对手")再投一次", tint: 0xFF8A3D) }
         if match.phase == .aiming { beginTurn() }
     }
 
-    // MARK: Online
+    // MARK: Rebuild
 
-    private func onServer(_ m: ServerMessage) {
-        switch m {
-        case let .aim(seat, x):
-            if seat != localSeat { remoteAimX = x }
-        case let .hero(seat, ply):
-            if seat != localSeat && ply == match.ply && match.phase == .aiming { performHero() }
-        case let .drop(seat, ply, x, useNext):
-            guard seat != localSeat else { return }
-            if ply == match.ply && match.phase == .aiming {
-                let tier = useNext ? match.nextPiece(seat: seat) : match.currentPiece(seat: seat)
-                scene.setHeld(tier: tier, owner: seat, x: x)
-                dropSeat = seat
-                dropPly = ply
-                if match.drop(x: x, useNext: useNext) != nil { afterDrop() }
-            }
-        case let .result(seat, ply, snapshot):
-            guard seat != localSeat else { return }
-            if match.isResolving && dropPly == ply && dropSeat == seat {
-                // Still animating that drop locally: adopt the result when it settles.
-                pendingResults[ply] = snapshot
-            } else if snapshot.ply >= match.ply && !(match.isResolving && dropSeat == localSeat) {
-                // The sender's simulation is authoritative for its own turn.
-                match.apply(snapshot)
-                scene.sync(match.world.bodies)
-                if snapshot.finished {
-                    if finished {
-                        winner = match.winner
-                        refreshHUD()
-                    } else {
-                        finish(winner: match.winner)
-                    }
-                } else {
-                    beginTurn()
-                }
-            }
-        case let .error(code, _):
-            if code == "bad_turn" || code == "bad_result" {
-                // Out of step with the server: reconnect to receive a full sync.
-                show("同步中…", "正在和对手重新对齐", tint: 0x8A8A8A)
-                client?.resync()
-            }
-        case let .sync(setup, _, snapshot, pending, hero, finishedFlag):
-            guard let setup else { return }
-            rebuild(setup: setup, snapshot: snapshot)
-            if finishedFlag && snapshot?.finished == true { finish(winner: match.winner); return }
-            if let hero, hero.ply == match.ply {
-                _ = match.callHero()
-                _ = match.simulateToTurnEnd()
-            }
-            if let pd = pending, pd.ply == match.ply {
-                dropSeat = pd.seat
-                dropPly = pd.ply
-                if match.drop(x: pd.x, useNext: pd.useNext ?? false) != nil { afterDrop() }
-            } else {
-                beginTurn()
-            }
-        case let .start(setup, matchId):
-            matchNumber = matchId
-            rebuild(setup: setup, snapshot: nil)
-            beginTurn()
-        case let .forfeit(loser):
-            forfeitLoser = loser
-            match.forceFinish()
-            finish(winner: Seat.other(loser))
-        case let .rematchVote(seat):
-            rematchVotes.insert(seat)
-        case let .emote(seat, id):
-            if seat != localSeat { showEmote(seat: seat, id: id); Haptics.shared.select() }
-        case let .peer(_, connected):
-            if !connected { show("对手掉线了", "等待对方重连（60 秒）", tint: 0x8A8A8A) }
-            else { show("对手回来了", "继续对战!", tint: 0x5CC46B) }
-        default:
-            break
-        }
-    }
-
-    private func rebuild(setup: MatchSetup, snapshot: MatchSnapshot?) {
-        localSeat = client?.seat ?? localSeat
-        var m = Match(setup: setup)
-        if let snapshot { m.apply(snapshot) }
-        match = m
-        scene.ownerSets = setup.sets
+    /// The session replaced its match (new match, rematch or reconnect sync).
+    private func onRebuilt() {
+        matchNumber = max(matchNumber, session.matchId)
+        scene.ownerSets = match.setup.sets
         scene.localSeat = localSeat
         scene.reset()
-        finished = false
-        winner = nil
-        forfeitLoser = nil
         report = nil
         recorded = false
         rematchVotes = []
-        pendingResults = [:]
         captures = [0, 0]
         bestChain = [0, 0]
         heroes = [0, 0]
         madeTiers = []
         capturedChars = []
-        dropSeat = nil
-        dropPly = nil
         turnAnnounced = -1
+        aiTask?.cancel()
+        aiTask = nil
         refreshHUD()
+        scene.sync(match.world.bodies)
+        if match.phase == .aiming { beginTurn() } else { afterDrop() }
     }
 
     // MARK: End
 
     private func finish(winner w: Int?) {
-        guard !finished else { return }
-        finished = true
-        winner = w
         scene.aimEnabled = false
         scene.setHeld(tier: nil, owner: 0, x: aimX)
         refreshHUD()
-        if w == localSeat { SoundEngine.shared.win(); Haptics.shared.success() } else { SoundEngine.shared.lose() }
         guard !recorded, let app else { return }
+        if w == localSeat { SoundEngine.shared.win(); Haptics.shared.success() } else { SoundEngine.shared.lose() }
         recorded = true
         let won = w == localSeat
         let made = madeTiers.compactMap { Catalog.shared.character(set: sets[localSeat], tier: $0) }
@@ -543,9 +489,9 @@ final class VersusController: JarSceneDriver {
             let setup = MatchSetup(seed: UInt32.random(in: 1...UInt32.max), firstSeat: Seat.other(old.firstSeat),
                                    sets: old.sets, names: old.names)
             _ = level
-            rebuild(setup: setup, snapshot: nil)
             matchNumber += 1
-            beginTurn()
+            session.rebuild(setup: setup, snapshot: nil, matchId: matchNumber)
+            onRebuilt()
         case .online(let c):
             rematchVotes.insert(localSeat)
             c.send(.rematch)
