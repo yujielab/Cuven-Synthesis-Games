@@ -14,19 +14,20 @@ struct SoloGameView: View {
         ZStack {
             PlayfulBackground()
             if let c = controller {
-                GameLayout(scene: c.scene) {
+                GameLayout(scene: c.scene, toast: c.toast) {
                     topBar(c)
                 } bottom: {
                     bottomBar(c)
                 } side: {
-                    topBar(c, showNext: false).frame(maxWidth: 320)
-                    piecesPanel(c)
-                    SoloBottomBar(controller: c, set: set).frame(maxWidth: 320)
-                }
-                if let t = c.toast {
-                    VStack { ToastView(toast: t).padding(.top, 70); Spacer() }
-                        .animation(.spring(duration: 0.3), value: t)
-                        .allowsHitTesting(false)
+                    // Wide (landscape) layout: one column of equal-width cards beside the jar.
+                    VStack(spacing: 14) {
+                        topBar(c, showNext: false)
+                            .padding(.horizontal, 12).padding(.vertical, 8)
+                            .glassEffect(.regular, in: .rect(cornerRadius: 22))
+                        piecesPanel(c, large: true)
+                        SoloBottomBar(controller: c, set: set, stretch: true)
+                    }
+                    .frame(maxWidth: 340)
                 }
                 if !app.profile.seenSoloCoach && c.drops == 0 && !c.isOver {
                     CoachMark(text: "按住屏幕左右拖动瞄准\n松手就投下去，同色会合成!")
@@ -99,21 +100,22 @@ struct SoloGameView: View {
         SoloBottomBar(controller: c, set: set)
     }
 
-    private func piecesPanel(_ c: SoloController) -> some View {
-        HStack(alignment: .bottom, spacing: 22) {
+    private func piecesPanel(_ c: SoloController, large: Bool = false) -> some View {
+        HStack(alignment: .bottom, spacing: large ? 36 : 22) {
             VStack(spacing: 8) {
-                PieceView(tier: c.current, set: set, size: 64)
-                Text("当前").font(.system(size: 12, weight: .bold, design: .rounded)).opacity(0.6)
+                PieceView(tier: c.current, set: set, size: large ? 88 : 64)
+                Text("当前").font(.system(size: 13, weight: .bold, design: .rounded)).opacity(0.6)
             }
             VStack(spacing: 8) {
-                PieceView(tier: c.next, set: set, size: 48)
-                Text("下一只").font(.system(size: 12, weight: .bold, design: .rounded)).opacity(0.6)
+                PieceView(tier: c.next, set: set, size: large ? 64 : 48)
+                Text("下一只").font(.system(size: 13, weight: .bold, design: .rounded)).opacity(0.6)
             }
         }
         .padding(.top, 12)
         .foregroundStyle(Theme.ink)
         .padding(14)
-        .glassEffect(.regular, in: .rect(cornerRadius: 20))
+        .frame(maxWidth: large ? .infinity : nil)
+        .glassEffect(.regular, in: .rect(cornerRadius: 22))
     }
 
     func heroButton(_ c: SoloController) -> some View {
@@ -165,35 +167,38 @@ struct SoloGameView: View {
 private struct SoloBottomBar: View {
     let controller: SoloController
     let set: String
+    /// Full-width hero button with the danger hint above it (wide layout's side column).
+    var stretch = false
     @Environment(\.verticalControls) private var vertical
 
     var body: some View {
         let c = controller
         let full = c.heroMeter >= SoloGame.heroMax
         let crown = Catalog.shared.crown(of: set)
-        let layout = vertical ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
+        let layout = vertical || stretch ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
         layout {
             if c.danger > 0 {
                 Label("危险!", systemImage: "exclamationmark.triangle.fill")
                     .font(.system(size: 14, weight: .heavy, design: .rounded))
                     .foregroundStyle(.red)
             }
-            if !vertical { Spacer() }
+            if !vertical && !stretch { Spacer() }
             Button { c.callHero() } label: {
                 let inner = vertical ? AnyLayout(VStackLayout(spacing: 4)) : AnyLayout(HStackLayout(spacing: 8))
                 inner {
                     CharacterBadge(info: crown, size: vertical ? 44 : 36, showDisc: false)
                     VStack(alignment: vertical ? .center : .leading, spacing: 3) {
                         Text(full ? "呼叫\(crown?.name ?? "主角")!" : "主角能量")
-                            .font(.system(size: 13, weight: .heavy, design: .rounded))
+                            .font(.system(size: stretch ? 15 : 13, weight: .heavy, design: .rounded))
                             .lineLimit(1).minimumScaleFactor(0.7)
                         MeterBar(value: Double(c.heroMeter) / Double(SoloGame.heroMax), color: Color(hex: 0xF5B700),
-                                 height: 6, glowing: full)
-                            .frame(width: vertical ? 76 : 90)
+                                 height: stretch ? 8 : 6, glowing: full)
+                            .frame(width: stretch ? nil : (vertical ? 76 : 90))
                     }
                 }
                 .foregroundStyle(Theme.ink)
-                .padding(.horizontal, 12).padding(.vertical, 8)
+                .padding(.horizontal, 12).padding(.vertical, stretch ? 12 : 8)
+                .frame(maxWidth: stretch ? .infinity : nil)
                 .glassEffect(full ? .regular.tint(Color(hex: 0xFFD23F).opacity(0.5)).interactive() : .regular,
                              in: .rect(cornerRadius: 20))
                 .scaleEffect(full ? 1.04 : 1)

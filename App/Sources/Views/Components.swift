@@ -227,6 +227,10 @@ extension EnvironmentValues {
 /// (iPhone Duo inner screen / landscape) with the jar kept off the centre crease.
 struct GameLayout<Top: View, Bottom: View, Side: View>: View {
     let scene: JarScene
+    /// Skill/hero banner. Placed over the empty top of the side column in the wide
+    /// layout (so it never covers the jar), otherwise `toastTop` points below the top edge.
+    var toast: Toast? = nil
+    var toastTop: CGFloat = 70
     @ViewBuilder var top: () -> Top
     @ViewBuilder var bottom: () -> Bottom
     @ViewBuilder var side: () -> Side
@@ -234,6 +238,7 @@ struct GameLayout<Top: View, Bottom: View, Side: View>: View {
     var body: some View {
         GeometryReader { geo in
             content(geo)
+                .overlay(alignment: .topLeading) { toastOverlay(geo.size) }
                 .overlay(alignment: .bottomLeading) {
                     if DebugLaunch.screen != nil {
                         Text("\(Int(geo.size.width))×\(Int(geo.size.height)) \(mode(geo.size))")
@@ -245,8 +250,22 @@ struct GameLayout<Top: View, Bottom: View, Side: View>: View {
         }
     }
 
+    private func isWide(_ size: CGSize) -> Bool { size.width > size.height * 1.15 }
+
+    private func toastOverlay(_ size: CGSize) -> some View {
+        let wide = isWide(size)
+        return VStack {
+            if let toast { ToastView(toast: toast).id(toast.id) }
+        }
+        .frame(width: wide ? size.width / 2 - 18 : size.width)
+        .offset(x: wide ? size.width / 2 + 18 : 0)
+        .padding(.top, wide ? 20 : toastTop)
+        .animation(.spring(duration: 0.3), value: toast)
+        .allowsHitTesting(false)
+    }
+
     private func mode(_ size: CGSize) -> String {
-        if size.width > size.height * 1.15 { return "wide" }
+        if isWide(size) { return "wide" }
         return prefersSideColumn(size) ? "roomy" : "tall"
     }
 
@@ -262,8 +281,7 @@ struct GameLayout<Top: View, Bottom: View, Side: View>: View {
 
     @ViewBuilder
     private func content(_ geo: GeometryProxy) -> some View {
-            let wide = geo.size.width > geo.size.height * 1.15
-            if wide {
+            if isWide(geo.size) {
                 let half = geo.size.width / 2
                 HStack(spacing: 0) {
                     JarView(scene: scene)

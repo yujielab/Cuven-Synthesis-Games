@@ -77,7 +77,7 @@ struct VersusBoard: View {
 
     var body: some View {
         ZStack {
-            GameLayout(scene: c.scene) {
+            GameLayout(scene: c.scene, toast: c.toast, toastTop: 150) {
                 VStack(spacing: 5) {
                     HStack(spacing: 6) {
                         RoundIconButton(icon: "pause.fill", label: "菜单") { showPause = true }
@@ -95,11 +95,6 @@ struct VersusBoard: View {
                 turnBanner
                 playerPanel(seat: me, compact: false)
                 VersusControlBar(controller: c)
-            }
-            if let t = c.toast {
-                VStack { ToastView(toast: t).padding(.top, 150); Spacer() }
-                    .animation(.spring(duration: 0.3), value: t)
-                    .allowsHitTesting(false)
             }
             if let e = c.emote {
                 VStack {
