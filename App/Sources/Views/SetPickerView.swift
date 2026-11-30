@@ -60,8 +60,10 @@ struct SetPickerView: View {
         .frame(maxWidth: 600)
         .frame(maxWidth: .infinity)
         .background {
+            // Fades in over the top padding only, so the (translucent) difficulty switch
+            // always sits on a solid backdrop rather than over the scrolling cards.
             LinearGradient(stops: [.init(color: Theme.creamDeep.opacity(0), location: 0),
-                                   .init(color: Theme.creamDeep.opacity(0.94), location: 0.3)],
+                                   .init(color: Theme.creamDeep, location: mode == .versusAI ? 0.13 : 0.22)],
                            startPoint: .top, endPoint: .bottom)
                 .ignoresSafeArea(edges: .bottom)
         }

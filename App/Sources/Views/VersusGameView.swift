@@ -101,8 +101,8 @@ struct VersusBoard: View {
                 VStack {
                     Text(e.text).font(.system(size: 54))
                         .padding(14)
-                        .background(Circle().fill(.white))
-                        .overlay(Circle().strokeBorder(Theme.seatSwiftUI(e.seat == me ? 0 : 1), lineWidth: 4))
+                        .background(RoundedRectangle(cornerRadius: 24).fill(.white))
+                        .overlay(RoundedRectangle(cornerRadius: 24).strokeBorder(Theme.seatSwiftUI(e.seat == me ? 0 : 1), lineWidth: 4))
                         .shadow(radius: 6)
                         .padding(.top, e.seat == me ? 230 : 40)
                         .transition(.scale.combined(with: .opacity))
@@ -335,7 +335,7 @@ private struct VersusControlBar: View {
         let layout = vertical ? AnyLayout(VStackLayout(spacing: 2)) : AnyLayout(HStackLayout(spacing: 6))
         return Button { c.callHero() } label: {
             layout {
-                CharacterBadge(info: crown, size: vertical ? 44 : 34, showDisc: false)
+                CharacterBadge(info: crown, size: vertical ? 44 : 34)
                 Text(full ? "主角登场!" : "\(c.heroMeter[me])/\(Match.heroMax)")
                     .font(.system(size: 13, weight: .heavy, design: .rounded))
             }

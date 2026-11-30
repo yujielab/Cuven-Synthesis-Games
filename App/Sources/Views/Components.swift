@@ -6,36 +6,44 @@ import SwiftUI
 struct CharacterBadge: View {
     let info: CharacterInfo?
     var size: CGFloat = 44
+    /// Versus owner: a thin outline in the seat colour that follows the character's shape.
     var seat: Int? = nil
     var locked = false
-    var showDisc = true
 
     var body: some View {
         ZStack {
-            if showDisc, let info {
-                Circle()
-                    .fill(seat.map { Theme.seatSwiftUI($0).opacity(0.28) } ?? Color.white.opacity(0.55))
-                    .overlay(Circle().strokeBorder(ringStyle(info.tier), lineWidth: max(2, size * 0.06)))
-                    .frame(width: size, height: size)
-            }
             if let info {
-                let side = size / CGFloat(info.circle.r * 2)
-                Image(uiImage: locked ? Catalog.shared.silhouette(info) : Catalog.shared.image(info))
+                // The frame is the character's enclosing circle, so the whole drawing (and the
+                // seat outline) stays inside it: badges never overlap their neighbours.
+                let outline = seat == nil ? 0 : 0.035
+                let side = size / CGFloat((info.circle.r + outline) * 2)
+                let picture = Image(uiImage: locked ? Catalog.shared.silhouette(info) : Catalog.shared.image(info))
                     .resizable()
                     .interpolation(.none)
                     .frame(width: side, height: side)
-                    .offset(x: (0.5 - info.circle.cx) * side, y: (0.5 - info.circle.cy) * side)
+                if let seat {
+                    picture.modifier(ShapeOutline(color: Theme.seatSwiftUI(seat), width: max(1.2, side * 0.03)))
+                        .offset(x: (0.5 - info.circle.cx) * side, y: (0.5 - info.circle.cy) * side)
+                } else {
+                    picture.offset(x: (0.5 - info.circle.cx) * side, y: (0.5 - info.circle.cy) * side)
+                }
             }
         }
         .frame(width: size, height: size)
     }
+}
 
-    private func ringStyle(_ tier: Int) -> AnyShapeStyle {
-        if tier >= 12 {
-            return AnyShapeStyle(AngularGradient(colors: [.red, .orange, .yellow, .green, .cyan, .blue, .purple, .red],
-                                                 center: .center))
-        }
-        return AnyShapeStyle(Theme.tierSwiftUI(tier))
+/// An outline that hugs a picture's own shape (stacked hard shadows), not a circle.
+struct ShapeOutline: ViewModifier {
+    let color: Color
+    let width: CGFloat
+
+    func body(content: Content) -> some View {
+        content
+            .shadow(color: color, radius: 0, x: width, y: 0)
+            .shadow(color: color, radius: 0, x: -width, y: 0)
+            .shadow(color: color, radius: 0, x: 0, y: width)
+            .shadow(color: color, radius: 0, x: 0, y: -width)
     }
 }
 

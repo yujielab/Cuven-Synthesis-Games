@@ -9,17 +9,49 @@ protocol JarSceneDriver: AnyObject {
     func jarRelease(x: Double)
 }
 
-/// One character (or bubble) on screen: a body-circle disc plus an upright sprite.
+/// How a character picture sits on its physics circle. The circle encloses the whole drawing
+/// (ears, props and halos included) plus the owner outline in versus, so pieces never overlap,
+/// and nothing round is drawn behind a character.
+enum PieceLook {
+    /// Owner outline in versus, as a fraction of the picture side.
+    static let outlineGrow: CGFloat = 0.035
+    /// Same-tier highlight: a soft glow in the character's own shape.
+    static let glowGrow: CGFloat = 0.05
+    static let glowSoft: CGFloat = 0.05
+
+    /// Picture side for a character on a circle of `radius`.
+    static func side(_ info: CharacterInfo, radius: CGFloat, outlined: Bool) -> CGFloat {
+        radius / (CGFloat(info.circle.r) + (outlined ? outlineGrow : 0))
+    }
+
+    static func place(_ sprite: SKSpriteNode, _ info: CharacterInfo, side: CGFloat) {
+        sprite.texture = Catalog.shared.texture(info)
+        sprite.size = CGSize(width: side, height: side)
+        sprite.anchorPoint = CGPoint(x: info.circle.cx, y: 1 - info.circle.cy)
+    }
+
+    /// Lines a silhouette (child of the character sprite) up with the picture.
+    static func placeSilhouette(_ node: SKSpriteNode, _ info: CharacterInfo, side: CGFloat) {
+        let pad = TextureFactory.silhouettePad
+        let k = 1 + 2 * pad
+        node.size = CGSize(width: side * k, height: side * k)
+        node.anchorPoint = CGPoint(x: (CGFloat(info.circle.cx) + pad) / k, y: (1 - CGFloat(info.circle.cy) + pad) / k)
+        node.position = .zero
+    }
+}
+
+/// One character (or bubble) on screen: an upright sprite that fits inside its body circle.
 final class BodyNode: SKNode {
     let bodyId: Int
     private(set) var tier: Int
     private(set) var owner: Int
-    let disc = SKSpriteNode()
     let sprite = SKSpriteNode()
-    /// Tier outline above the sprite: shows the real collision circle.
-    let ring = SKSpriteNode()
-    let glow = SKSpriteNode(texture: TextureFactory.shared.glow())
-    let shield = SKSpriteNode(texture: TextureFactory.shared.shield())
+    /// Owner colour in versus, hugging the character's own outline (child of the sprite).
+    let outline = SKSpriteNode()
+    /// Same-tier highlight, also in the character's shape (child of the sprite).
+    let glow = SKSpriteNode()
+    /// Guard badge (狮萨's skill).
+    let shield = SKSpriteNode(texture: TextureFactory.shared.shieldBadge())
     var lean: CGFloat = 0
     var leanVel: CGFloat = 0
     var squash: CGFloat = 0
@@ -37,7 +69,7 @@ final class BodyNode: SKNode {
             l.verticalAlignmentMode = .center
             l.horizontalAlignmentMode = .center
             l.zPosition = 6
-            let bg = SKShapeNode(circleOfRadius: 1)
+            let bg = SKShapeNode()
             bg.name = "bg"
             bg.zPosition = -1
             bg.lineWidth = 0
@@ -50,9 +82,11 @@ final class BodyNode: SKNode {
         let fs = max(9, min(16, radius * 0.42))
         label.fontSize = fs
         label.fontColor = .white
-        label.position = CGPoint(x: 0, y: -radius * 0.78)
+        label.position = CGPoint(x: 0, y: -radius * 0.72)
         if let bg = label.childNode(withName: "bg") as? SKShapeNode {
-            bg.path = CGPath(ellipseIn: CGRect(x: -fs * 0.72, y: -fs * 0.72, width: fs * 1.44, height: fs * 1.44), transform: nil)
+            let w = fs * (tier >= 10 ? 1.7 : 1.25), h = fs * 1.2
+            bg.path = CGPath(roundedRect: CGRect(x: -w / 2, y: -h / 2, width: w, height: h),
+                             cornerWidth: fs * 0.3, cornerHeight: fs * 0.3, transform: nil)
             bg.fillColor = Theme.tierColor(tier).withAlphaComponent(0.95)
         }
     }
@@ -64,15 +98,15 @@ final class BodyNode: SKNode {
         super.init()
         glow.alpha = 0
         glow.zPosition = -2
-        disc.zPosition = -1
+        glow.color = .white
+        glow.colorBlendFactor = 1
+        outline.zPosition = -1
+        outline.colorBlendFactor = 1
         shield.alpha = 0
-        shield.zPosition = 2
-        ring.zPosition = 1
-        ring.alpha = 0.9
-        addChild(glow)
-        addChild(disc)
+        shield.zPosition = 4
+        sprite.addChild(glow)
+        sprite.addChild(outline)
         addChild(sprite)
-        addChild(ring)
         addChild(shield)
     }
 
@@ -83,33 +117,34 @@ final class BodyNode: SKNode {
     func configure(tier: Int, owner: Int, colorIndex: Int, set: String, radius: CGFloat, versus: Bool, danger: Bool) -> Bool {
         let ownerChanged = owner != self.owner
         let changed = tier != self.tier || ownerChanged || set != currentSet || abs(radius - self.radius) > 0.01
-            || danger != inDanger || disc.texture == nil
+            || sprite.texture == nil
         self.tier = tier
         self.owner = owner
         self.radius = radius
         inDanger = danger
         guard changed else { return false }
         currentSet = set
-        let d = radius * 2.06
-        disc.texture = TextureFactory.shared.disc(seat: versus ? colorIndex : nil)
-        disc.size = CGSize(width: d, height: d)
-        disc.isHidden = tier == 0
-        // The outline texture has a 10/160 inset, so scale it to land exactly on the body circle.
-        let od = radius * 2 * 160 / 140
-        ring.texture = TextureFactory.shared.outline(tier: max(tier, 1), seat: versus ? colorIndex : nil, danger: danger)
-        ring.size = CGSize(width: od, height: od)
-        ring.isHidden = tier == 0
-        glow.size = CGSize(width: d * 1.35, height: d * 1.35)
-        shield.size = CGSize(width: d * 1.18, height: d * 1.18)
+        shield.size = CGSize(width: radius * 0.56, height: radius * 0.56)
+        shield.position = CGPoint(x: radius * 0.62, y: radius * 0.58)
         if tier == 0 {
+            let d = radius * 2
             sprite.texture = TextureFactory.shared.bubble()
             sprite.size = CGSize(width: d, height: d)
             sprite.anchorPoint = CGPoint(x: 0.5, y: 0.5)
+            outline.isHidden = true
+            glow.isHidden = true
         } else if let info = Catalog.shared.character(set: set, tier: tier) {
-            sprite.texture = Catalog.shared.texture(info)
-            let side = radius / CGFloat(info.circle.r)
-            sprite.size = CGSize(width: side, height: side)
-            sprite.anchorPoint = CGPoint(x: info.circle.cx, y: 1 - info.circle.cy)
+            let side = PieceLook.side(info, radius: radius, outlined: versus)
+            PieceLook.place(sprite, info, side: side)
+            outline.isHidden = !versus
+            if versus {
+                outline.texture = TextureFactory.shared.silhouette(info, grow: PieceLook.outlineGrow)
+                outline.color = Theme.seatColor(colorIndex)
+                PieceLook.placeSilhouette(outline, info, side: side)
+            }
+            glow.isHidden = false
+            glow.texture = TextureFactory.shared.silhouette(info, grow: PieceLook.glowGrow, soft: PieceLook.glowSoft)
+            PieceLook.placeSilhouette(glow, info, side: side)
         }
         return ownerChanged
     }
@@ -130,8 +165,7 @@ final class JarScene: SKScene {
     private var bornFromMerge: Set<Int> = []
     private let held = SKNode()
     private let heldSprite = SKSpriteNode()
-    private let heldDisc = SKSpriteNode()
-    private let heldRing = SKSpriteNode()
+    private let heldOutline = SKSpriteNode()
     private let ghost = SKSpriteNode()
     private let guide = SKShapeNode()
     private let dangerLine = SKShapeNode()
@@ -218,13 +252,11 @@ final class JarScene: SKScene {
         ghost.zPosition = -4
         addChild(ghost)
 
-        heldDisc.zPosition = 0
         heldSprite.zPosition = 1
-        heldRing.zPosition = 2
-        heldRing.alpha = 0.9
-        held.addChild(heldDisc)
+        heldOutline.zPosition = -1
+        heldOutline.colorBlendFactor = 1
+        heldSprite.addChild(heldOutline)
         held.addChild(heldSprite)
-        held.addChild(heldRing)
         held.zPosition = 30
         addChild(held)
         held.isHidden = true
@@ -327,21 +359,29 @@ final class JarScene: SKScene {
             let breathe = 0.018 * CGFloat(sin(time * 2.2 + Double(node.bodyId)))
             node.sprite.yScale = 1 - node.squash + breathe
             node.sprite.xScale = 1 + node.squash * 0.6
-            // highlight glow
+            // highlight glow (in the character's shape)
             var glowAlpha: CGFloat = 0
             if let t = highlightTier, node.tier == t {
                 if versus, let seat = highlightSeat {
                     node.glow.color = node.owner == seat ? .white : seatUIColor(seat)
-                    node.glow.colorBlendFactor = node.owner == seat ? 0 : 1
-                    glowAlpha = (node.owner == seat ? 0.45 : 0.95) * pulse
+                    glowAlpha = (node.owner == seat ? 0.6 : 0.95) * pulse
                 } else {
-                    node.glow.colorBlendFactor = 0
-                    glowAlpha = 0.7 * pulse
+                    node.glow.color = .white
+                    glowAlpha = 0.85 * pulse
                 }
             }
             node.glow.alpha = glowAlpha
-            node.shield.alpha = node.shielded ? 0.9 : 0
-            if node.shielded { node.shield.zRotation += d * 0.8 }
+            node.shield.alpha = node.shielded ? 1 : 0
+            if node.shielded {
+                node.shield.position.y = node.radius * 0.58 + 2 * CGFloat(sin(time * 3 + Double(node.bodyId)))
+            }
+            // In danger (poking above the line for a while): a soft red pulse.
+            if node.inDanger && node.tier > 0 {
+                node.sprite.color = .systemRed
+                node.sprite.colorBlendFactor = 0.18 + 0.17 * CGFloat(sin(time * 8) * 0.5 + 0.5)
+            } else if node.sprite.colorBlendFactor != 0 {
+                node.sprite.colorBlendFactor = 0
+            }
         }
     }
 
@@ -374,25 +414,26 @@ final class JarScene: SKScene {
         }
         held.isHidden = false
         let r = CGFloat(config.radius(tier))
-        let d = r * 2.06
-        heldDisc.texture = TextureFactory.shared.disc(seat: versus ? colorIndex(owner) : nil)
-        heldDisc.size = CGSize(width: d, height: d)
-        heldDisc.isHidden = tier == 0
-        heldRing.texture = TextureFactory.shared.outline(tier: max(tier, 1), seat: versus ? colorIndex(owner) : nil)
-        heldRing.size = CGSize(width: r * 2 * 160 / 140, height: r * 2 * 160 / 140)
-        heldRing.isHidden = tier == 0
         if tier == 0 {
             heldSprite.texture = TextureFactory.shared.bubble()
-            heldSprite.size = CGSize(width: d, height: d)
+            heldSprite.size = CGSize(width: r * 2, height: r * 2)
             heldSprite.anchorPoint = CGPoint(x: 0.5, y: 0.5)
+            heldOutline.isHidden = true
+            ghost.texture = heldSprite.texture
+            ghost.size = heldSprite.size
+            ghost.anchorPoint = heldSprite.anchorPoint
         } else if let info = Catalog.shared.character(set: ownerSets[min(owner, ownerSets.count - 1)], tier: tier) {
-            heldSprite.texture = Catalog.shared.texture(info)
-            let side = r / CGFloat(info.circle.r)
-            heldSprite.size = CGSize(width: side, height: side)
-            heldSprite.anchorPoint = CGPoint(x: info.circle.cx, y: 1 - info.circle.cy)
+            let side = PieceLook.side(info, radius: r, outlined: versus)
+            PieceLook.place(heldSprite, info, side: side)
+            heldOutline.isHidden = !versus
+            if versus {
+                heldOutline.texture = TextureFactory.shared.silhouette(info, grow: PieceLook.outlineGrow)
+                heldOutline.color = seatUIColor(owner)
+                PieceLook.placeSilhouette(heldOutline, info, side: side)
+            }
+            // Landing preview: a faint copy of the character itself.
+            PieceLook.place(ghost, info, side: side)
         }
-        ghost.texture = TextureFactory.shared.ring(tier: max(tier, 1), seat: versus ? colorIndex(owner) : nil)
-        ghost.size = heldDisc.size
         highlightTier = tier == 0 ? nil : tier
         highlightSeat = versus ? owner : nil
     }
@@ -499,7 +540,7 @@ final class JarScene: SKScene {
             }
         case .skill(let s):
             let p = s.sourceId >= 0 ? scenePoint(s.pos) : CGPoint(x: size.width / 2, y: size.height * 0.6)
-            ringBurst(at: p, color: versus ? seatUIColor(s.owner) : UIColor(hex: 0xFFC83D))
+            skillBurst(at: p, color: versus ? seatUIColor(s.owner) : UIColor(hex: 0xFFC83D))
             for b in s.removed {
                 let rp = scenePoint(b.pos)
                 sparkles(at: rp, color: .white, count: 10, spread: CGFloat(b.radius) * 1.6)
@@ -562,14 +603,24 @@ final class JarScene: SKScene {
         }
     }
 
-    private func ringBurst(at p: CGPoint, color: UIColor) {
-        let ring = SKShapeNode(circleOfRadius: 20)
-        ring.strokeColor = color
-        ring.lineWidth = 6
-        ring.position = p
-        ring.zPosition = 39
-        addChild(ring)
-        ring.run(.sequence([.group([.scale(to: 9, duration: 0.45), .fadeOut(withDuration: 0.45)]), .removeFromParent()]))
+    /// Skill burst: rays of sparkles flying outwards (no ring is drawn over the characters).
+    private func skillBurst(at p: CGPoint, color: UIColor) {
+        let tex = TextureFactory.shared.sparkle()
+        for k in 0..<14 {
+            let a = CGFloat(k) / 14 * 2 * .pi
+            let s = SKSpriteNode(texture: tex)
+            s.size = CGSize(width: 16, height: 16)
+            s.color = color
+            s.colorBlendFactor = 1
+            s.position = p
+            s.zPosition = 39
+            addChild(s)
+            let dist: CGFloat = 120
+            s.run(.sequence([.group([.moveBy(x: cos(a) * dist, y: sin(a) * dist, duration: 0.45),
+                                     .rotate(byAngle: 3, duration: 0.45),
+                                     .sequence([.wait(forDuration: 0.2), .fadeOut(withDuration: 0.25)])]),
+                             .removeFromParent()]))
+        }
     }
 
     func chainLabel(_ chain: Int, at p: CGPoint) {

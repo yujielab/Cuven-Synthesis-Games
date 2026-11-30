@@ -12,7 +12,7 @@ struct TutorialView: View {
             VStack(spacing: 10) {
                 TabView(selection: $page) {
                     TutorialPage(title: "同色就能合成",
-                                 text: "拖动瞄准，松手投放。脚下圆环颜色一样的两只碰到一起，就合成下一级。连续合成会越来越响！",
+                                 text: "拖动瞄准，松手投放。两只一样的角色碰到一起，就合成下一级。连续合成会越来越响！",
                                  demo: AnyView(MergeDemo())).tag(0)
                     TutorialPage(title: "对战：轮流投放",
                                  text: "两人往同一个罐子里轮流投。你的当前和下一只都看得见，点一下就能交换，二选一投下去。",
@@ -86,13 +86,13 @@ private struct TurnDemo: View {
             let blueTurn = Int(t / 1.2) % 2 == 0
             HStack(spacing: 40) {
                 VStack {
-                    Circle().fill(Theme.seatSwiftUI(0).opacity(0.35)).overlay(Circle().strokeBorder(Theme.tierSwiftUI(3), lineWidth: 6))
+                    Circle().fill(Theme.seatSwiftUI(0).opacity(0.55))
                         .frame(width: 70, height: 70).scaleEffect(blueTurn ? 1.15 : 0.9)
                     Text("你").font(.headline)
                 }
                 Image(systemName: "arrow.left.arrow.right").font(.title)
                 VStack {
-                    Circle().fill(Theme.seatSwiftUI(1).opacity(0.35)).overlay(Circle().strokeBorder(Theme.tierSwiftUI(3), lineWidth: 6))
+                    Circle().fill(Theme.seatSwiftUI(1).opacity(0.55))
                         .frame(width: 70, height: 70).scaleEffect(blueTurn ? 0.9 : 1.15)
                     Text("对手").font(.headline)
                 }
@@ -131,7 +131,7 @@ private struct HeroDemo: View {
         VStack(spacing: 10) {
             HStack(spacing: 6) {
                 ForEach(["A", "B", "C"], id: \.self) { s in
-                    CharacterBadge(info: Catalog.shared.crown(of: s), size: 80, showDisc: false)
+                    CharacterBadge(info: Catalog.shared.crown(of: s), size: 80)
                         .offset(y: bob ? -5 : 5)
                         .animation(.easeInOut(duration: 0.8).repeatForever(), value: bob)
                 }

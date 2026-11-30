@@ -19,7 +19,7 @@ struct ResultCard: View {
     var body: some View {
         VStack(spacing: 14) {
             if let hero {
-                CharacterBadge(info: hero, size: 96, showDisc: false)
+                CharacterBadge(info: hero, size: 96)
                     .scaleEffect(appear ? 1 : 0.3)
                     .rotationEffect(.degrees(appear ? 0 : -20))
             }

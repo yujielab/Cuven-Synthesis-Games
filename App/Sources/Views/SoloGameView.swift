@@ -126,7 +126,7 @@ struct SoloGameView: View {
             c.callHero()
         } label: {
             HStack(spacing: 8) {
-                CharacterBadge(info: crown, size: 36, showDisc: false)
+                CharacterBadge(info: crown, size: 36)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(full ? "呼叫\(crown?.name ?? "主角")!" : "主角能量")
                         .font(.system(size: 13, weight: .heavy, design: .rounded))
@@ -187,7 +187,7 @@ private struct SoloBottomBar: View {
             Button { c.callHero() } label: {
                 let inner = vertical ? AnyLayout(VStackLayout(spacing: 4)) : AnyLayout(HStackLayout(spacing: 8))
                 inner {
-                    CharacterBadge(info: crown, size: vertical ? 44 : 36, showDisc: false)
+                    CharacterBadge(info: crown, size: vertical ? 44 : 36)
                     VStack(alignment: vertical ? .center : .leading, spacing: 3) {
                         Text(full ? "呼叫\(crown?.name ?? "主角")!" : "主角能量")
                             .font(.system(size: stretch ? 15 : 13, weight: .heavy, design: .rounded))

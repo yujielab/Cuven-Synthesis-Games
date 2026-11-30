@@ -87,9 +87,9 @@ struct HomeView: View {
     }
 
     private var crowns: some View {
-        HStack(spacing: -6) {
+        HStack(spacing: 10) {
             ForEach(Array(["B", "A", "C"].enumerated()), id: \.offset) { i, set in
-                CharacterBadge(info: Catalog.shared.crown(of: set), size: i == 1 ? 112 : 86, showDisc: false)
+                CharacterBadge(info: Catalog.shared.crown(of: set), size: i == 1 ? 112 : 86)
                     .offset(y: bob ? -6 : 6)
                     .animation(.easeInOut(duration: 1.1).repeatForever().delay(Double(i) * 0.25), value: bob)
             }

@@ -30,11 +30,11 @@ struct SettingsView: View {
                 Toggle("温柔模式（关闭危险心跳）", isOn: Binding(get: { app.settings.gentle }, set: { v in app.updateSettings { $0.gentle = v } }))
             }
             Section {
-                Toggle("显示等级数字（色弱友好）", isOn: Binding(get: { app.settings.tierNumbers }, set: { v in app.updateSettings { $0.tierNumbers = v } }))
+                Toggle("显示等级数字", isOn: Binding(get: { app.settings.tierNumbers }, set: { v in app.updateSettings { $0.tierNumbers = v } }))
             } header: {
                 Text("显示")
             } footer: {
-                Text("在每个角色脚下的圆环上标出等级，不用靠颜色分辨。")
+                Text("在每个角色脚边标出它的等级数字，一眼看出谁和谁能合成。")
             }
             Section("联机") {
                 HStack {

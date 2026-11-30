@@ -1,13 +1,18 @@
 #!/usr/bin/env python3
-"""Build App/Resources/characters.json from the set table and body-circle data.
+"""Build App/Resources/characters.json from the set table and the character pictures.
 
-Body circles were estimated from each PNG's alpha mask with
-tools/estimate_body_circles.py and then hand-tuned (see OVERRIDES).
+Each character's circle is the smallest circle enclosing its whole picture (computed
+from the PNG's alpha channel), so pieces in the jar never overlap visually.
 Coordinates are normalised to the 500x500 source image, y pointing down.
 
 Usage: python3 -I tools/build_catalog.py > App/Resources/characters.json
 """
 import json
+import math
+import os
+import random
+
+from PIL import Image
 
 NAMES = {
     1: "吉伊卡哇", 2: "小八", 3: "乌萨奇", 4: "栗子馒头", 5: "飞鼠", 6: "狮萨",
@@ -19,29 +24,89 @@ NAMES = {
     35: "毛绒球", 36: "茶杯",
 }
 
-# Auto-estimated (largest inscribed circle grown to 93% opaque coverage).
-CIRCLES = {
-    1: (0.500, 0.452, 0.371), 2: (0.484, 0.492, 0.363), 3: (0.484, 0.596, 0.309),
-    4: (0.492, 0.476, 0.384), 5: (0.508, 0.548, 0.347), 6: (0.508, 0.476, 0.408),
-    7: (0.548, 0.476, 0.371), 8: (0.508, 0.532, 0.355), 9: (0.548, 0.532, 0.309),
-    10: (0.500, 0.524, 0.328), 11: (0.516, 0.516, 0.389), 12: (0.500, 0.412, 0.304),
-    13: (0.508, 0.484, 0.387), 14: (0.412, 0.484, 0.336), 15: (0.484, 0.556, 0.368),
-    16: (0.484, 0.508, 0.403), 17: (0.476, 0.516, 0.333), 18: (0.492, 0.468, 0.392),
-    19: (0.468, 0.460, 0.376), 20: (0.452, 0.508, 0.376), 21: (0.516, 0.540, 0.325),
-    22: (0.500, 0.508, 0.395), 23: (0.508, 0.516, 0.400), 24: (0.484, 0.508, 0.392),
-    25: (0.516, 0.436, 0.323), 26: (0.492, 0.484, 0.357), 27: (0.492, 0.508, 0.392),
-    28: (0.508, 0.516, 0.349), 29: (0.540, 0.556, 0.312), 30: (0.452, 0.524, 0.301),
-    31: (0.492, 0.548, 0.336), 32: (0.516, 0.556, 0.360), 33: (0.508, 0.548, 0.357),
-    34: (0.540, 0.556, 0.341), 35: (0.508, 0.500, 0.368), 36: (0.500, 0.460, 0.336),
-}
+CHAR_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                        "App", "Resources", "Characters")
 
-# Hand-tuned: the armour (12) reads as one body including the torso; the star (21)
-# body is its centre mass; the robot (34) box is centred.
-OVERRIDES = {
-    12: (0.500, 0.470, 0.335),
-    21: (0.500, 0.555, 0.335),
-    34: (0.520, 0.560, 0.350),
-}
+
+def _hull(points):
+    """Convex hull (monotone chain) of integer points."""
+    pts = sorted(set(points))
+    if len(pts) <= 2:
+        return pts
+
+    def cross(o, a, b):
+        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+
+    lower, upper = [], []
+    for p in pts:
+        while len(lower) >= 2 and cross(lower[-2], lower[-1], p) <= 0:
+            lower.pop()
+        lower.append(p)
+    for p in reversed(pts):
+        while len(upper) >= 2 and cross(upper[-2], upper[-1], p) <= 0:
+            upper.pop()
+        upper.append(p)
+    return lower[:-1] + upper[:-1]
+
+
+def _circle2(a, b):
+    cx, cy = (a[0] + b[0]) / 2, (a[1] + b[1]) / 2
+    return cx, cy, math.dist(a, (cx, cy))
+
+
+def _circle3(a, b, c):
+    ax, ay = a
+    bx, by = b
+    cx, cy = c
+    d = 2 * (ax * (by - cy) + bx * (cy - ay) + cx * (ay - by))
+    if abs(d) < 1e-12:
+        return max((_circle2(p, q) for p, q in ((a, b), (a, c), (b, c))), key=lambda k: k[2])
+    ux = ((ax * ax + ay * ay) * (by - cy) + (bx * bx + by * by) * (cy - ay) + (cx * cx + cy * cy) * (ay - by)) / d
+    uy = ((ax * ax + ay * ay) * (cx - bx) + (bx * bx + by * by) * (ax - cx) + (cx * cx + cy * cy) * (bx - ax)) / d
+    return ux, uy, math.dist(a, (ux, uy))
+
+
+def _min_circle(points):
+    """Smallest enclosing circle (Welzl, incremental form)."""
+    pts = list(points)
+    random.Random(7).shuffle(pts)
+
+    def inside(c, p):
+        return c is not None and math.dist((c[0], c[1]), p) <= c[2] + 1e-9
+
+    c = None
+    for i, p in enumerate(pts):
+        if inside(c, p):
+            continue
+        c = (p[0], p[1], 0.0)
+        for j in range(i):
+            q = pts[j]
+            if inside(c, q):
+                continue
+            c = _circle2(p, q)
+            for k in range(j):
+                if not inside(c, pts[k]):
+                    c = _circle3(p, q, pts[k])
+    return c
+
+
+def enclosing_circle(cid):
+    """The smallest circle containing every visible pixel of the character's picture, so a
+    sprite fitted to its physics circle never overlaps a neighbour (ears, props and halos
+    included). Pixel corners are used, with a small safety margin."""
+    im = Image.open(os.path.join(CHAR_DIR, f"c{cid:02d}.png")).convert("RGBA")
+    w, h = im.size
+    alpha = im.getchannel("A").load()
+    corners = []
+    for y in range(h):
+        row = [x for x in range(w) if alpha[x, y] > 90]
+        if row:
+            for x in (row[0], row[-1]):
+                corners += [(x, y), (x + 1, y), (x, y + 1), (x + 1, y + 1)]
+    cx, cy, r = _min_circle(_hull(corners))
+    r = r * 1.02 + 1
+    return round(cx / w, 4), round(cy / h, 4), round(r / w, 4)
+
 
 # (set, tier) -> skill id; must match SkillBook.standard in MergeCore/Skills.swift.
 SKILLS = {
@@ -65,7 +130,7 @@ def main():
     assert used == list(range(1, 37)), "every character must be used exactly once"
     chars = []
     for i in range(1, 37):
-        cx, cy, r = OVERRIDES.get(i, CIRCLES[i])
+        cx, cy, r = enclosing_circle(i)
         set_id, tier = next((s["id"], s["tiers"].index(i) + 1) for s in SETS if i in s["tiers"])
         entry = {
             "id": i, "name": NAMES[i], "file": f"c{i:02d}",

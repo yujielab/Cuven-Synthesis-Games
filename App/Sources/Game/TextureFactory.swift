@@ -1,7 +1,7 @@
 import SpriteKit
 import UIKit
 
-/// Procedurally drawn, original effect textures (rings, sparkles, bubble, rays).
+/// Procedurally drawn, original effect textures (silhouettes, sparkles, bubble, rays).
 final class TextureFactory {
     static let shared = TextureFactory()
     private var cache: [String: SKTexture] = [:]
@@ -18,93 +18,66 @@ final class TextureFactory {
         return t
     }
 
-    /// Body-circle disc: soft fill (seat colour in versus) + tier-coloured ring.
-    func ring(tier: Int, seat: Int?, danger: Bool = false) -> SKTexture {
-        make("ring-\(tier)-\(seat ?? -1)-\(danger)", size: 128) { c, s in
-            let rect = CGRect(x: 6, y: 6, width: s - 12, height: s - 12)
-            let fill: UIColor = seat.map { Theme.seatColor($0).withAlphaComponent(0.30) }
-                ?? UIColor.white.withAlphaComponent(0.16)
-            c.setFillColor(fill.cgColor)
-            c.fillEllipse(in: rect)
-            c.setLineWidth(7)
-            if tier >= 12 {
-                let center = CGPoint(x: s / 2, y: s / 2)
-                let r = rect.width / 2
-                let segments = 48
-                for k in 0..<segments {
-                    let a0 = CGFloat(k) / CGFloat(segments) * 2 * .pi
-                    let a1 = CGFloat(k + 1) / CGFloat(segments) * 2 * .pi + 0.02
-                    c.setStrokeColor(UIColor(hue: CGFloat(k) / CGFloat(segments), saturation: 0.75, brightness: 1, alpha: 1).cgColor)
-                    c.addArc(center: center, radius: r, startAngle: a0, endAngle: a1, clockwise: false)
-                    c.strokePath()
+    /// Margin around silhouettes, as a fraction of the picture side.
+    static let silhouettePad: CGFloat = 0.12
+
+    /// White silhouette of a character, grown by `grow` and blurred by `soft` (fractions of
+    /// the picture side), on a canvas padded by `silhouettePad` on every side. Tinted with
+    /// colorBlendFactor = 1 it becomes the owner outline (versus) or the same-tier highlight:
+    /// both follow the character's own shape, never a circle.
+    func silhouette(_ info: CharacterInfo, grow: CGFloat, soft: CGFloat = 0) -> SKTexture {
+        let key = "sil-\(info.file)-\(grow)-\(soft)"
+        if let t = cache[key] { return t }
+        let src = Catalog.shared.image(info)
+        let side: CGFloat = 200
+        let pad = Self.silhouettePad
+        let canvas = side * (1 + 2 * pad)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let img = UIGraphicsImageRenderer(size: CGSize(width: canvas, height: canvas), format: format).image { ctx in
+            let c = ctx.cgContext
+            if soft > 0 { c.setShadow(offset: .zero, blur: soft * side, color: UIColor.white.cgColor) }
+            c.beginTransparencyLayer(auxiliaryInfo: nil)
+            let o = pad * side
+            let g = grow * side
+            src.draw(in: CGRect(x: o, y: o, width: side, height: side))
+            if g > 0 {
+                for k in 0..<16 {
+                    let a = CGFloat(k) / 16 * 2 * .pi
+                    src.draw(in: CGRect(x: o + cos(a) * g, y: o + sin(a) * g, width: side, height: side))
                 }
-            } else {
-                c.setStrokeColor((danger ? UIColor.systemRed : Theme.tierColor(max(tier, 1))).cgColor)
-                c.strokeEllipse(in: rect)
             }
-            // thin inner highlight
-            c.setLineWidth(2)
-            c.setStrokeColor(UIColor.white.withAlphaComponent(0.55).cgColor)
-            c.strokeEllipse(in: rect.insetBy(dx: 7, dy: 7))
+            c.setBlendMode(.sourceIn)
+            c.setFillColor(UIColor.white.cgColor)
+            c.fill(CGRect(x: 0, y: 0, width: canvas, height: canvas))
+            c.endTransparencyLayer()
         }
+        let t = SKTexture(image: img)
+        cache[key] = t
+        return t
     }
 
-    /// Soft fill under a character (seat colour in versus, faint white in solo).
-    func disc(seat: Int?) -> SKTexture {
-        make("disc-\(seat ?? -1)", size: 128) { c, s in
-            let rect = CGRect(x: 6, y: 6, width: s - 12, height: s - 12)
-            let fill: UIColor = seat.map { Theme.seatColor($0).withAlphaComponent(0.34) }
-                ?? UIColor.white.withAlphaComponent(0.22)
-            c.setFillColor(fill.cgColor)
-            c.fillEllipse(in: rect)
-        }
-    }
-
-    /// Tier-coloured outline drawn ON TOP of the character, exactly on its body circle,
-    /// with a thin white halo so it reads on any sprite colour.
-    func outline(tier: Int, seat: Int? = nil, danger: Bool = false) -> SKTexture {
-        make("outline-\(tier)-\(seat ?? -1)-\(danger)", size: 160) { c, s in
-            let rect = CGRect(x: 10, y: 10, width: s - 20, height: s - 20)
-            // Outer band: owner colour in versus (blue = me, red = opponent), white halo in solo.
-            if let seat {
-                c.setLineWidth(15)
-                c.setStrokeColor(Theme.seatColor(seat).cgColor)
-                c.strokeEllipse(in: rect.insetBy(dx: -2, dy: -2))
-                c.setLineWidth(3)
-                c.setStrokeColor(UIColor.white.cgColor)
-                c.strokeEllipse(in: rect.insetBy(dx: 3.5, dy: 3.5))
-            } else {
-                c.setLineWidth(9)
-                c.setStrokeColor(UIColor.white.withAlphaComponent(0.85).cgColor)
-                c.strokeEllipse(in: rect)
-            }
-            c.setLineWidth(5.5)
-            if tier >= 12 && !danger {
-                let center = CGPoint(x: s / 2, y: s / 2)
-                let segments = 48
-                for k in 0..<segments {
-                    let a0 = CGFloat(k) / CGFloat(segments) * 2 * .pi
-                    let a1 = CGFloat(k + 1) / CGFloat(segments) * 2 * .pi + 0.02
-                    c.setStrokeColor(UIColor(hue: CGFloat(k) / CGFloat(segments), saturation: 0.8, brightness: 1, alpha: 1).cgColor)
-                    c.addArc(center: center, radius: rect.width / 2, startAngle: a0, endAngle: a1, clockwise: false)
-                    c.strokePath()
-                }
-            } else {
-                c.setStrokeColor((danger ? UIColor.systemRed : Theme.tierColor(max(tier, 1))).cgColor)
-                c.strokeEllipse(in: rect)
-            }
-        }
-    }
-
-    /// Soft glow ring used for "same tier" / "can capture" highlights.
-    func glow() -> SKTexture {
-        make("glow", size: 128) { c, s in
-            let center = CGPoint(x: s / 2, y: s / 2)
-            let colors = [UIColor.white.withAlphaComponent(0).cgColor, UIColor.white.withAlphaComponent(0.9).cgColor,
-                          UIColor.white.withAlphaComponent(0).cgColor] as CFArray
-            if let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0.72, 0.86, 1]) {
-                c.drawRadialGradient(g, startCenter: center, startRadius: 0, endCenter: center, endRadius: s / 2, options: [])
-            }
+    /// Small gold shield badge for pieces protected by 狮萨's guard.
+    func shieldBadge() -> SKTexture {
+        make("shield-badge", size: 64) { c, s in
+            let path = UIBezierPath()
+            path.move(to: CGPoint(x: s / 2, y: s * 0.06))
+            path.addCurve(to: CGPoint(x: s * 0.9, y: s * 0.22), controlPoint1: CGPoint(x: s * 0.66, y: s * 0.16),
+                          controlPoint2: CGPoint(x: s * 0.8, y: s * 0.18))
+            path.addCurve(to: CGPoint(x: s / 2, y: s * 0.95), controlPoint1: CGPoint(x: s * 0.9, y: s * 0.62),
+                          controlPoint2: CGPoint(x: s * 0.72, y: s * 0.82))
+            path.addCurve(to: CGPoint(x: s * 0.1, y: s * 0.22), controlPoint1: CGPoint(x: s * 0.28, y: s * 0.82),
+                          controlPoint2: CGPoint(x: s * 0.1, y: s * 0.62))
+            path.addCurve(to: CGPoint(x: s / 2, y: s * 0.06), controlPoint1: CGPoint(x: s * 0.2, y: s * 0.18),
+                          controlPoint2: CGPoint(x: s * 0.34, y: s * 0.16))
+            path.close()
+            c.setFillColor(UIColor(hex: 0xFFC83D).cgColor)
+            c.addPath(path.cgPath)
+            c.fillPath()
+            c.setStrokeColor(UIColor.white.cgColor)
+            c.setLineWidth(s * 0.07)
+            c.addPath(path.cgPath)
+            c.strokePath()
         }
     }
 
@@ -175,15 +148,6 @@ final class TextureFactory {
     }
 
     /// Golden dashed ring for shielded characters (守护).
-    func shield() -> SKTexture {
-        make("shield", size: 128) { c, s in
-            c.setLineWidth(6)
-            c.setLineDash(phase: 0, lengths: [10, 7])
-            c.setStrokeColor(UIColor(hex: 0xFFC83D).cgColor)
-            c.strokeEllipse(in: CGRect(x: 6, y: 6, width: s - 12, height: s - 12))
-        }
-    }
-
     /// Radial rays for the hero entrance.
     func rays(color: UIColor) -> SKTexture {
         make("rays-\(color.hashValue)", size: 512) { c, s in

@@ -27,7 +27,7 @@
 | `MergeCore/` | 纯 Swift 游戏核心：物理、合成、技能、单人/对战规则、电脑对手、联机协议（Linux 可测） |
 | `App/` | iOS App（XcodeGen 生成工程），角色图在 `App/Resources/Characters` |
 | `server/` | Cloudflare Worker + Durable Object 联机房间服务器 |
-| `tools/` | 角色身体圆估算、角色表生成、图标生成脚本 |
+| `tools/` | 角色表生成（自动计算包住整张图的碰撞圆）、3D 模型重建、图标生成脚本 |
 | `.github/workflows/ci.yml` | 测试 + 在 Xcode 27.2 上打包未签名 IPA 并发布到 Releases + iPhone / iPhone Duo 模拟器截图 |
 | `tools/ci_screenshots.sh` | CI 截图脚本（启动参数 `-uiScreen solo -uiAutoplay YES` 等） |
 

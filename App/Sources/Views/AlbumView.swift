@@ -100,7 +100,7 @@ struct AlbumDetail: View {
             Text(unlocked ? info.name : "？？？").font(.system(size: 26, weight: .black, design: .rounded))
             HStack(spacing: 6) {
                 Circle().fill(Theme.tierSwiftUI(info.tier)).frame(width: 12, height: 12)
-                Text("\(Catalog.shared.set(info.set)?.name ?? "") · \(info.tier) 级 · \(Theme.tierNames[info.tier - 1])环")
+                Text("\(Catalog.shared.set(info.set)?.name ?? "") · \(info.tier) 级")
                     .font(.system(size: 14, weight: .semibold, design: .rounded)).opacity(0.75)
             }
             if let skill = info.skillValue {
