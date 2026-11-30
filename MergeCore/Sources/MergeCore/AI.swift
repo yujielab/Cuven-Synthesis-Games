@@ -52,12 +52,8 @@ public enum MatchAI {
         /// Weight of "what the side to move can capture next" (the opponent's / our own).
         var threat: Double
         var opportunity: Double
-        /// Weight of the best capture of a rainbow bubble in the mover's hand (when above the
-        /// usual weight): a bubble can be kept until the moment it takes the most.
-        var bubbleHold: Double = 0
-        /// Weight of what the side moving after the next one can capture with its known piece.
-        var later: Double = 0
-        /// Weight of the capture a rainbow bubble still to come could make (times its chance).
+        /// Weight of the capture a rainbow bubble still to come could make, times the chance
+        /// that the next draw deals it (see `bubbleChance`).
         var latent: Double = 0
         /// Weight of own / opponent characters close to the top line.
         var dangerOwn: Double = 0.7
@@ -617,22 +613,8 @@ public enum MatchAI {
             // Once the other side has no drops left, nothing can answer the mover: it will take it.
             let unanswered = m.turnsLeft(seat: Seat.other(mover)) == 0
             let w = unanswered ? 1.0 : (mover == seat ? p.opportunity : p.threat)
-            var t = w * captureThreat(m, attacker: mover, tiers: tiers, ply: ply)
-            if p.bubbleHold > w && tiers.contains(0) && m.turnsLeft(seat: mover) > 1 {
-                // A rainbow bubble in hand can wait for its best target: nobody can take it away.
-                t = max(t, p.bubbleHold * captureThreat(m, attacker: mover, tiers: [0], ply: ply))
-            }
+            let t = w * captureThreat(m, attacker: mover, tiers: tiers, ply: ply)
             v += mover == seat ? t : -t
-        }
-        if let mover, p.later > 0, knownOpponentPieces > 1 {
-            // The side after the mover already holds a known piece; the mover may still fix
-            // what it threatens, so it counts for less.
-            let other = Seat.other(mover)
-            if m.turnsLeft(seat: other) > 0 && m.turnsLeft(seat: mover) > 0 {
-                let ply = resolving ? m.ply + 1 : m.ply
-                let t = captureThreat(m, attacker: other, tiers: [m.currentPiece(seat: other)], ply: ply)
-                v += other == seat ? p.later * t : -p.later * t
-            }
         }
         if p.latent > 0 {
             // A rainbow bubble that is still to come (every other bag holds one) will take the

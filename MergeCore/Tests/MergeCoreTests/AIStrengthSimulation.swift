@@ -172,9 +172,7 @@ final class AIStrengthSimulation: XCTestCase {
             case "deepRoots": p.deepRoots = Int(v)
             case "deepReplies": p.deepReplies = Int(v)
             case "deepGrid": p.deepGrid = Int(v)
-            case "later": p.later = v
             case "latent": p.latent = v
-            case "bubbleHold": p.bubbleHold = v
             default: XCTFail("unknown AIP key \(parts[0])")
             }
         }
@@ -376,14 +374,127 @@ final class AIStrengthSimulation: XCTestCase {
         var m = Match(setup: MatchSetup(seed: seedBase &+ UInt32(g / 2), firstSeat: (g / 2) % 2,
                                         sets: setPairs[(g / 2) % setPairs.count], turnsEach: turns))
         print("TRACE game \(g): new = seat \(newSeat) (set \(m.setup.sets[newSeat])), first seat \(m.setup.firstSeat)")
+        let dumps = (env["DUMP"] ?? "").split(separator: ",").compactMap { Int($0) }
         while m.phase != .finished {
             let seat = m.currentSeat
             let salt = UInt64(g) &* 1_000_003 &+ UInt64(m.ply)
+            if dumps.contains(m.ply + 1) && seat == newSeat {
+                // What the search thinks of each candidate (fresh run, same settings).
+                var q = Self.profile(level)
+                q.deepRoots = 0
+                q.replyRoots = 50
+                let roots = MatchAI.search(m, profile: q, allowSwap: true)
+                let shown = roots.prefix(12).map { String(format: "%@%.0f=%.0f", $0.useNext ? "n" : "c", $0.x, $0.v) }
+                print("TRACE two-ply values (best exact, others upper bounds): " + shown.joined(separator: " "))
+            }
+            if dumps.contains(m.ply + 1) {
+                print("TRACE board before ply \(m.ply + 1): pieces new \(m.currentPiece(seat: newSeat))/\(m.nextPiece(seat: newSeat)) "
+                      + "base \(m.currentPiece(seat: 1 - newSeat))/\(m.nextPiece(seat: 1 - newSeat)) meters \(m.heroMeter)")
+                for b in m.world.bodies.sorted(by: { $0.pos.y > $1.pos.y }) {
+                    print(String(format: "TRACE   t%-2d %@ x %5.1f y %5.1f r %4.1f%@", b.tier, b.owner == newSeat ? "NEW " : "base",
+                                 b.pos.x, b.pos.y, b.targetRadius, b.shieldUntilPly >= m.ply ? " shielded" : ""))
+                }
+            }
             Self.traceTurn(&m, newSeat: newSeat) { (mm: inout Match) in
                 _ = Self.think(seat == newSeat ? .current : .baseline, &mm, level: level, salt: salt)
             }
         }
         print("TRACE final \(m.scores) winner \(m.winner.map { $0 == newSeat ? "NEW" : "base" } ?? "draw")")
+    }
+
+    /// Data for tuning the evaluation: features of every position (side to move's view) and how
+    /// the score difference moved afterwards. `SIM=1 FEATURES=<csv path>` (GAMES, PAR, LEVELS, SEED).
+    func testFeatures() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard env["SIM"] == "1", let path = env["FEATURES"] else { throw XCTSkip("set SIM=1 FEATURES=<path>") }
+        let games = Int(env["GAMES"] ?? "24") ?? 24
+        let threads = max(Int(env["PAR"] ?? "1") ?? 1, 1)
+        let level = AILevel.allCases.first { "\($0)" == (env["LEVELS"] ?? "normal") } ?? .normal
+        let seedBase = UInt32(env["SEED"] ?? "9000") ?? 9000
+        final class Lines: @unchecked Sendable {
+            let lock = NSLock()
+            var lines: [String] = []
+        }
+        let out = Lines()
+        let setPairs = [["A", "B"], ["B", "C"], ["C", "A"], ["B", "A"], ["C", "B"], ["A", "C"]]
+        @Sendable func pieceOdds(_ bag: Bag) -> [Double] {
+            var counts = [Double](repeating: 0, count: 6)
+            let src = bag.pending.isEmpty ? Bag.template : bag.pending
+            for t in src { counts[t] += 1 }
+            let n = counts.reduce(0, +)
+            return counts.map { $0 / max(n, 1) }
+        }
+        @Sendable func features(_ m: Match) -> [Double] {
+            let s = m.currentSeat, o = Seat.other(s), ply = m.ply
+            let cfg = m.world.config
+            var f: [Double] = []
+            f.append(Double(m.score(seat: s) - m.score(seat: o)))
+            f.append(Double(m.turnsLeft(seat: s)))
+            f.append(MatchAI.captureThreat(m, attacker: s, tiers: [m.currentPiece(seat: s), m.nextPiece(seat: s)], ply: ply))
+            f.append(MatchAI.captureThreat(m, attacker: o, tiers: [m.currentPiece(seat: o)], ply: ply))
+            f.append(MatchAI.captureThreat(m, attacker: o, tiers: [m.currentPiece(seat: o), m.nextPiece(seat: o)], ply: ply))
+            f.append(MatchAI.captureThreat(m, attacker: s, tiers: [0], ply: ply))
+            f.append(MatchAI.captureThreat(m, attacker: o, tiers: [0], ply: ply))
+            f.append(m.currentPiece(seat: s) == 0 || m.nextPiece(seat: s) == 0 ? 1 : 0)
+            f.append(m.currentPiece(seat: o) == 0 || m.nextPiece(seat: o) == 0 ? 1 : 0)
+            f.append(MatchAI.bubbleChance(m, seat: s))
+            f.append(MatchAI.bubbleChance(m, seat: o))
+            for side in [s, o] {
+                let odds = pieceOdds(m.bags[side])
+                var e = 0.0
+                for t in 1...5 where odds[t] > 0 {
+                    e += odds[t] * MatchAI.captureThreat(m, attacker: side, tiers: [t], ply: ply)
+                }
+                f.append(e)
+            }
+            f.append(Double(m.heroMeter[s]))
+            f.append(Double(m.heroMeter[o]))
+            // Exposure: value of each side's characters a falling bubble could reach first.
+            let bodies = m.world.bodies
+            var exposed = [0.0, 0.0], biggest = [0.0, 0.0], small = [0.0, 0.0]
+            for (i, b) in bodies.enumerated() where b.tier > 0 {
+                let side = b.owner == s ? 0 : 1
+                biggest[side] = max(biggest[side], Double(b.value))
+                if b.tier <= 3 { small[side] += Double(b.value) }
+                if MatchAI.aim(at: i, radius: cfg.radius(0), tier: 0, bodies: bodies, config: cfg) != nil {
+                    exposed[side] += Double(b.value)
+                }
+            }
+            f += exposed + biggest + small
+            return f
+        }
+        let header = "g,ply,newMoves,diff,turns,Tself,Topp1,Topp2,Bself,Bopp,hasBself,hasBopp,pendSelf,pendOpp,Eself,Eopp,"
+            + "meterSelf,meterOpp,expSelf,expOpp,bigSelf,bigOpp,smallSelf,smallOpp,d2,d4,d6,final"
+        DispatchQueue.concurrentPerform(iterations: threads) { c in
+            for g in stride(from: c, to: games, by: threads) {
+                let newSeat = g % 2
+                var m = Match(setup: MatchSetup(seed: seedBase &+ UInt32(g / 2), firstSeat: (g / 2) % 2,
+                                                sets: setPairs[(g / 2) % setPairs.count]))
+                var rows: [(ply: Int, seat: Int, f: [Double])] = []
+                var diffs: [Int] = []   // seat-0 view, before each ply
+                while m.phase != .finished {
+                    let seat = m.currentSeat
+                    rows.append((diffs.count, seat, features(m)))
+                    diffs.append(m.score(seat: 0) - m.score(seat: 1))
+                    let salt = UInt64(g) &* 1_000_003 &+ UInt64(m.ply)
+                    _ = Self.think(seat == newSeat ? .current : .baseline, &m, level: level, salt: salt)
+                    _ = m.simulateToTurnEnd()
+                }
+                diffs.append(m.score(seat: 0) - m.score(seat: 1))
+                var local: [String] = []
+                for r in rows {
+                    let sign = r.seat == 0 ? 1 : -1
+                    func ahead(_ k: Int) -> Int { sign * (diffs[min(r.ply + k, diffs.count - 1)] - diffs[r.ply]) }
+                    let vals = r.f.map { String(format: "%.2f", $0) }.joined(separator: ",")
+                    local.append("\(g),\(r.ply),\(r.seat == newSeat ? 1 : 0),\(vals),\(ahead(2)),\(ahead(4)),\(ahead(6)),\(ahead(1000))")
+                }
+                out.lock.lock()
+                out.lines += local
+                out.lock.unlock()
+            }
+        }
+        try ([header] + out.lines).joined(separator: "\n").write(toFile: path, atomically: true, encoding: .utf8)
+        print("AIFEATURES wrote \(out.lines.count) rows to \(path)")
     }
 
     /// Diagnostic: two-ply regret. At each of the current AI's drops (in games against the
