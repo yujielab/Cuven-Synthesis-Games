@@ -9,7 +9,8 @@ final class SoloController: JarSceneDriver {
     let set: String
     let daily: Bool
     let scene: JarScene
-    private(set) var game: SoloGame
+    /// Changes every frame; views read the cached values below instead.
+    @ObservationIgnored private(set) var game: SoloGame
     private(set) var score = 0
     private(set) var best: Int
     private(set) var current = 1

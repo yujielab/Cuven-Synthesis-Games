@@ -13,10 +13,12 @@ final class VersusController: JarSceneDriver {
 
     let opponent: Opponent
     let scene: JarScene
-    /// Turn bookkeeping (shared, unit-tested logic in MergeCore).
-    private(set) var session: VersusSession
+    /// Turn bookkeeping (shared, unit-tested logic in MergeCore). It changes every
+    /// frame, so it is not observed; views read the cached HUD values below.
+    @ObservationIgnored private(set) var session: VersusSession
     var match: Match { session.match }
-    var localSeat: Int { session.localSeat }
+    private(set) var localSeat: Int
+    private(set) var setup: MatchSetup
     private(set) var matchNumber = 1
 
     // HUD state
@@ -29,9 +31,9 @@ final class VersusController: JarSceneDriver {
     private(set) var useNext = false
     private(set) var timeLeft: Double = 12
     private(set) var toast: Toast?
-    var finished: Bool { session.finished }
-    var winner: Int? { session.winner }
-    var forfeitLoser: Int? { session.forfeitLoser }
+    private(set) var finished = false
+    private(set) var winner: Int?
+    private(set) var forfeitLoser: Int?
     private(set) var report: GameReport?
     private(set) var opponentThinking = false
     private(set) var rematchVotes: Set<Int> = []
@@ -53,6 +55,8 @@ final class VersusController: JarSceneDriver {
     @ObservationIgnored private var aiClock: Double = 0
     @ObservationIgnored private var aiHeroDone = false
     @ObservationIgnored private var remoteAimX: Double?
+    /// The ply whose turn UI was last started (detects turn changes from corrections).
+    @ObservationIgnored private var begunPly = -1
     @ObservationIgnored private var madeTiers: [Int] = []
     @ObservationIgnored private var capturedChars: [CharacterInfo] = []
     @ObservationIgnored private var toastClock: Double = 0
@@ -61,9 +65,8 @@ final class VersusController: JarSceneDriver {
     @ObservationIgnored private var turnAnnounced = -1
     @ObservationIgnored private var emoteClock: Double = 0
 
-    var setup: MatchSetup { match.setup }
-    var sets: [String] { match.setup.sets }
-    var names: [String] { match.setup.names }
+    var sets: [String] { setup.sets }
+    var names: [String] { setup.names }
     var opponentSeat: Int { Seat.other(localSeat) }
     var isOnline: Bool { if case .online = opponent { return true } else { return false } }
     var isMyTurn: Bool { phase == .aiming && currentSeat == localSeat && !finished }
@@ -80,6 +83,8 @@ final class VersusController: JarSceneDriver {
                                turnsEach: DebugLaunch.turns ?? 30)
         let sess = VersusSession(setup: setup, localSeat: 0, networked: false)
         session = sess
+        localSeat = 0
+        self.setup = setup
         scene = JarScene(config: sess.match.world.config, ownerSets: setup.sets, versus: true)
         scene.driver = self
         scene.showTierNumbers = app.settings.tierNumbers
@@ -92,6 +97,8 @@ final class VersusController: JarSceneDriver {
         opponent = .online(client)
         let sess = VersusSession(setup: setup, localSeat: client.seat ?? 0, matchId: matchId, networked: true)
         session = sess
+        localSeat = sess.localSeat
+        self.setup = setup
         matchNumber = matchId
         scene = JarScene(config: sess.match.world.config, ownerSets: setup.sets, versus: true)
         scene.driver = self
@@ -109,6 +116,7 @@ final class VersusController: JarSceneDriver {
     private func beginTurn() {
         refreshHUD()
         guard !finished else { return }
+        begunPly = match.ply
         timeLeft = Double(match.setup.turnSeconds)
         lastTickSecond = 99
         useNext = false
@@ -128,6 +136,11 @@ final class VersusController: JarSceneDriver {
     }
 
     private func refreshHUD() {
+        if localSeat != session.localSeat { localSeat = session.localSeat }
+        if setup != match.setup { setup = match.setup }
+        if finished != session.finished { finished = session.finished }
+        if winner != session.winner { winner = session.winner }
+        if forfeitLoser != session.forfeitLoser { forfeitLoser = session.forfeitLoser }
         scores = match.scores
         turnsLeft = [match.turnsLeft(seat: 0), match.turnsLeft(seat: 1)]
         currentSeat = match.currentSeat
@@ -208,13 +221,13 @@ final class VersusController: JarSceneDriver {
     // MARK: Local input
 
     func jarAim(x: Double) {
-        guard isMyTurn else { return }
+        guard session.isMyTurn else { return }
         aimX = x
         scene.updateAim(x: x, bodies: match.world.bodies)
     }
 
     func jarRelease(x: Double) {
-        guard isMyTurn else { return }
+        guard session.isMyTurn else { return }
         aimX = x
         let out = session.localDrop(x: scene.heldX, useNext: useNext)
         guard !out.events.isEmpty else { return }
@@ -224,7 +237,7 @@ final class VersusController: JarSceneDriver {
 
     /// Swap between the two visible pieces.
     func toggleNext() {
-        guard isMyTurn else { return }
+        guard session.isMyTurn else { return }
         useNext.toggle()
         let tier = useNext ? match.nextPiece(seat: localSeat) : match.currentPiece(seat: localSeat)
         scene.setHeld(tier: tier, owner: localSeat, x: aimX)
@@ -234,7 +247,7 @@ final class VersusController: JarSceneDriver {
     }
 
     func callHero() {
-        guard canCallHero else { return }
+        guard session.isMyTurn, match.canCallHero(seat: localSeat) else { return }
         let out = session.localHero()
         guard !out.events.isEmpty else { return }
         heroes[localSeat] += 1
@@ -368,7 +381,8 @@ final class VersusController: JarSceneDriver {
             onRebuilt()
         case .corrected:
             scene.sync(match.world.bodies)
-            if match.phase == .aiming && !finished && phase != .aiming { beginTurn() }
+            // A late or out-of-band result can move the match to a new turn.
+            if match.phase == .aiming && !finished && match.ply != begunPly { beginTurn() }
         case .needResync:
             show("同步中…", "正在和对手重新对齐", tint: 0x8A8A8A)
             client?.resync()
@@ -442,6 +456,7 @@ final class VersusController: JarSceneDriver {
         madeTiers = []
         capturedChars = []
         turnAnnounced = -1
+        begunPly = -1
         aiTask?.cancel()
         aiTask = nil
         refreshHUD()
