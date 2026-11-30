@@ -233,3 +233,67 @@ final class OnlineSessionTests: XCTestCase {
         XCTAssertEqual(o.sessions[0].match.regularTurns, [8, 8])
     }
 }
+
+/// Cross-language wire check with the real room server:
+/// 1) FIXTURE_DIR=... writes real Swift-encoded client messages,
+/// 2) server/test/wire.mjs replays them against the server and records replies,
+/// 3) RESP_FILE=... decodes every reply with the Swift decoder.
+final class WireCompatibilityTests: XCTestCase {
+    static func fixtureMatch() -> (MatchSetup, Match) {
+        let setup = MatchSetup(seed: 4242, firstSeat: 0, sets: ["A", "B"], names: ["甲", "乙"])
+        var m = Match(setup: setup)
+        m.drop(x: 123.5, useNext: true)
+        _ = m.simulateToTurnEnd()
+        return (setup, m)
+    }
+
+    func testWriteProtocolFixtures() throws {
+        guard let dir = ProcessInfo.processInfo.environment["FIXTURE_DIR"] else { throw XCTSkip("set FIXTURE_DIR") }
+        let (_, m) = Self.fixtureMatch()
+        let msgs: [String: ClientMessage] = [
+            "aim": .aim(x: 100.25),
+            "drop": .drop(ply: 0, x: 123.5, useNext: true),
+            "result": .result(ply: 0, snapshot: m.snapshot()),
+            "emote": .emote(id: 3),
+            "ping": .ping(t: 12345.5),
+        ]
+        for (name, msg) in msgs {
+            try Data(msg.jsonString().utf8).write(to: URL(fileURLWithPath: dir).appendingPathComponent("\(name).json"))
+        }
+    }
+
+    func testDecodeServerResponses() throws {
+        guard let path = ProcessInfo.processInfo.environment["RESP_FILE"] else { throw XCTSkip("set RESP_FILE") }
+        let lines = try String(contentsOfFile: path, encoding: .utf8).split(separator: "\n")
+        XCTAssertGreaterThan(lines.count, 5)
+        var types = Set<String>()
+        let (_, m) = Self.fixtureMatch()
+        for line in lines {
+            guard let msg = ServerMessage.decode(Data(line.utf8)) else { return XCTFail("undecodable: \(line.prefix(120))") }
+            switch msg {
+            case .unknown(let t): XCTFail("unknown type \(t)")
+            case .welcome: types.insert("welcome")
+            case .lobby(let p): types.insert("lobby"); XCTAssertFalse(p.isEmpty)
+            case .start(let setup, _):
+                types.insert("start")
+                // The server only sends seed/firstSeat/sets/names; the rest must default identically.
+                XCTAssertEqual(setup.turnsEach, MatchSetup(seed: 1, sets: ["A", "B"]).turnsEach)
+                XCTAssertEqual(setup.sizeScale, MatchSetup.defaultSizeScale)
+            case .aim(_, let x): types.insert("aim"); XCTAssertEqual(x, 100.25)
+            case .drop(_, let ply, let x, let useNext):
+                types.insert("drop"); XCTAssertEqual(ply, 0); XCTAssertEqual(x, 123.5); XCTAssertTrue(useNext)
+            case .result(_, _, let snap):
+                types.insert("result")
+                XCTAssertEqual(snap, m.snapshot(), "snapshot changed on its way through the server")
+            case .emote(_, let id): types.insert("emote"); XCTAssertEqual(id, 3)
+            case .pong(let t): types.insert("pong"); XCTAssertEqual(t, 12345.5)
+            case .sync(_, _, let snap, _, _, _):
+                types.insert("sync"); if let snap { XCTAssertEqual(snap, m.snapshot()) }
+            default: break
+            }
+        }
+        for t in ["welcome", "lobby", "start", "aim", "drop", "result", "emote", "pong", "sync"] {
+            XCTAssertTrue(types.contains(t), "no \(t) reply decoded")
+        }
+    }
+}
