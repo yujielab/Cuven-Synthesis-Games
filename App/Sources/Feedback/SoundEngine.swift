@@ -28,7 +28,11 @@ final class SoundEngine {
     private var playingMusic: Synth.Timbre?
     private var musicCache: [Synth.Timbre: AVAudioPCMBuffer] = [:]
     private var rendering: Set<Synth.Timbre> = []
-    private var rampToken = 0
+    /// Music volume = musicVolume × fadeLevel × duckLevel. Fades (start, stop, set
+    /// changes) and ducks (under jingles) ramp independently, so neither cancels the other.
+    private var fadeLevel: Float = 0
+    private var duckLevel: Float = 1
+    private var fadeToken = 0
     private var duckToken = 0
     private var observers: [NSObjectProtocol] = []
 
@@ -143,7 +147,7 @@ final class SoundEngine {
         if target == playingMusic && (target == nil || musicPlayer.isPlaying) { return }
         guard let target else {
             playingMusic = nil
-            ramp(to: 0, over: 0.5) { [weak self] in self?.musicPlayer.stop() }
+            fade(to: 0, over: 0.5) { [weak self] in self?.musicPlayer.stop() }
             return
         }
         guard musicCache[target] != nil else {
@@ -152,14 +156,14 @@ final class SoundEngine {
         }
         let wasPlaying = playingMusic != nil && musicPlayer.isPlaying
         playingMusic = target
-        ramp(to: 0, over: wasPlaying ? 0.3 : 0) { [weak self] in
+        fade(to: 0, over: wasPlaying ? 0.3 : 0) { [weak self] in
             guard let self, self.playingMusic == target else { return }
             if !self.started || !self.engine.isRunning { self.start() }
             guard self.started, self.engine.isRunning, let buffer = self.musicCache[target] else { return }
             self.musicPlayer.stop()
             self.musicPlayer.scheduleBuffer(buffer, at: nil, options: .loops, completionHandler: nil)
             self.musicPlayer.play()
-            self.ramp(to: self.musicVolume, over: 1.2)
+            self.fade(to: 1, over: 1.2)
         }
     }
 
@@ -185,29 +189,44 @@ final class SoundEngine {
         guard enabled, playingMusic != nil else { return }
         duckToken += 1
         let token = duckToken
-        ramp(to: musicVolume * 0.2, over: 0.12)
         Task {
+            await rampDuck(to: 0.2, over: 0.12, token: token)
             try? await Task.sleep(for: .seconds(seconds))
-            guard token == duckToken, playingMusic != nil else { return }
-            ramp(to: musicVolume, over: 0.8)
+            await rampDuck(to: 1, over: 0.8, token: token)
         }
     }
 
-    /// Smooth volume change (20 ms steps); a newer ramp cancels an older one.
-    private func ramp(to volume: Float, over seconds: Double, then done: (@MainActor () -> Void)? = nil) {
-        rampToken += 1
-        let token = rampToken
-        let from = musicPlayer.volume
+    private func rampDuck(to level: Float, over seconds: Double, token: Int) async {
+        let from = duckLevel
+        let steps = max(1, Int(seconds / 0.02))
+        for i in 1...steps {
+            try? await Task.sleep(for: .milliseconds(20))
+            guard token == duckToken else { return }
+            duckLevel = from + (level - from) * Float(i) / Float(steps)
+            applyMusicVolume()
+        }
+    }
+
+    /// Smooth fade (20 ms steps); a newer fade cancels an older one, whose `done` then never runs.
+    private func fade(to level: Float, over seconds: Double, then done: (@MainActor () -> Void)? = nil) {
+        fadeToken += 1
+        let token = fadeToken
+        let from = fadeLevel
         let steps = Int(seconds / 0.02)
-        guard steps > 0 else { musicPlayer.volume = volume; done?(); return }
+        guard steps > 0 else { fadeLevel = level; applyMusicVolume(); done?(); return }
         Task {
             for i in 1...steps {
                 try? await Task.sleep(for: .milliseconds(20))
-                guard token == rampToken else { return }
-                musicPlayer.volume = from + (volume - from) * Float(i) / Float(steps)
+                guard token == fadeToken else { return }
+                fadeLevel = from + (level - from) * Float(i) / Float(steps)
+                applyMusicVolume()
             }
             done?()
         }
+    }
+
+    private func applyMusicVolume() {
+        musicPlayer.volume = musicVolume * fadeLevel * duckLevel
     }
 
     // MARK: Synthesis (waveforms come from MergeCore.Synth, which is unit-tested)
