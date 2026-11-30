@@ -12,6 +12,8 @@ enum DebugLaunch {
     static var autoplay: Bool { d.bool(forKey: "uiAutoplay") }
     static var turns: Int? { let v = d.integer(forKey: "uiTurns"); return v > 0 ? v : nil }
     static var set: String { d.string(forKey: "uiSet") ?? "A" }
+    /// Character id for the "album3d" screen: the album opens that character's 3D detail.
+    static var character: Int? { let v = d.integer(forKey: "uiCharacter"); return v > 0 ? v : nil }
     /// Lay the whole app out at this logical size (e.g. "951x669") and scale it to fit,
     /// to check layouts for screens the simulator cannot show (iPhone Duo inner display).
     static var canvas: CGSize? {
@@ -34,7 +36,7 @@ enum DebugLaunch {
         case "picker": app.path = [.setPicker(.versusAI)]
         case "solo": app.path = [.solo(set: set)]
         case "versus", "result": app.path = [.versusAI(set: set, level: .normal)]
-        case "album": app.path = [.album]
+        case "album", "album3d": app.path = [.album]
         case "lobby": app.path = [.onlineLobby]
         case "settings": app.path = [.settings]
         default: break

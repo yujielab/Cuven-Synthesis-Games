@@ -3,7 +3,6 @@ import SwiftUI
 
 struct HomeView: View {
     @Environment(AppModel.self) private var app
-    @State private var bob = false
 
     var body: some View {
         ZStack {
@@ -15,7 +14,8 @@ struct HomeView: View {
                     HStack(alignment: .center, spacing: 40) {
                         VStack(spacing: 14) {
                             header
-                            crowns
+                            // The left column does not scroll: let the figures shrink on short screens.
+                            crowns(height: min(150, max(90, geo.size.height - 290)))
                             rankCard
                             dailyCard
                         }
@@ -32,7 +32,7 @@ struct HomeView: View {
                     ScrollView(.vertical, showsIndicators: false) {
                         VStack(spacing: 18) {
                             header
-                            crowns
+                            crowns(height: 150)
                             rankCard
                             dailyCard
                             modeButtons
@@ -48,7 +48,6 @@ struct HomeView: View {
         }
         .toolbar(.hidden, for: .navigationBar)
         .onAppear {
-            bob = true
             SoundEngine.shared.playMusic(set: app.profile.lastSet)
         }
     }
@@ -86,15 +85,14 @@ struct HomeView: View {
         .padding(.top, 8)
     }
 
-    private var crowns: some View {
-        HStack(spacing: 10) {
-            ForEach(Array(["B", "A", "C"].enumerated()), id: \.offset) { i, set in
-                CharacterBadge(info: Catalog.shared.crown(of: set), size: i == 1 ? 112 : 86)
-                    .offset(y: bob ? -6 : 6)
-                    .animation(.easeInOut(duration: 1.1).repeatForever().delay(Double(i) * 0.25), value: bob)
-            }
+    /// The three crowns as one 3D lineup (B, A, C with A in the middle), side by side, never overlapping.
+    private func crowns(height: CGFloat) -> some View {
+        let lineup: [CharacterInfo] = ["B", "A", "C"].compactMap { (s: String) -> CharacterInfo? in
+            Catalog.shared.crown(of: s)
         }
-        .frame(height: 120)
+        return Character3DView(lineup, interactive: true, autoSpin: true)
+            .frame(maxWidth: .infinity)
+            .frame(height: height)
     }
 
     private var rankCard: some View {

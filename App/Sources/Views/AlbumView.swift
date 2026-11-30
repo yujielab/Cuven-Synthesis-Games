@@ -6,6 +6,7 @@ struct AlbumView: View {
     @Environment(AppModel.self) private var app
     @State private var set = "A"
     @State private var detail: CharacterInfo?
+    @State private var debugOpened = false
 
     var body: some View {
         ZStack {
@@ -35,8 +36,20 @@ struct AlbumView: View {
         }
         .navigationBarTitleDisplayMode(.inline)
         .sheet(item: $detail) { c in
-            AlbumDetail(info: c).presentationDetents([.medium])
+            AlbumDetail(info: c).presentationDetents([.fraction(0.85), .large])
         }
+        .task { await openDebugDetail() }
+    }
+
+    /// CI screenshots (`-uiScreen album3d -uiCharacter N`): show that character's set and open its detail.
+    private func openDebugDetail() async {
+        guard !debugOpened, DebugLaunch.screen == "album3d", let id = DebugLaunch.character,
+              let c = Catalog.shared.characters.first(where: { (x: CharacterInfo) -> Bool in x.id == id }) else { return }
+        debugOpened = true
+        self.set = c.set
+        // Let the navigation push finish before presenting the sheet.
+        try? await Task.sleep(for: .milliseconds(700))
+        detail = c
     }
 
     private func cell(_ c: CharacterInfo) -> some View {
@@ -94,34 +107,63 @@ struct AlbumDetail: View {
 
     var body: some View {
         let unlocked = app.profile.isUnlocked(info)
-        VStack(spacing: 12) {
-            CharacterBadge(info: info, size: 150, locked: !unlocked)
-                .padding(.top, 20)
-            Text(unlocked ? info.name : "？？？").font(.system(size: 26, weight: .black, design: .rounded))
-            HStack(spacing: 6) {
-                Circle().fill(Theme.tierSwiftUI(info.tier)).frame(width: 12, height: 12)
-                Text("\(Catalog.shared.set(info.set)?.name ?? "") · \(info.tier) 级")
-                    .font(.system(size: 14, weight: .semibold, design: .rounded)).opacity(0.75)
-            }
-            if let skill = info.skillValue {
-                VStack(spacing: 4) {
-                    Text(info.tier == 12 ? "主角大招「\(skill.title)」" : "技能「\(skill.title)」")
-                        .font(.system(size: 17, weight: .heavy, design: .rounded)).foregroundStyle(Color(hex: 0xE09A00))
-                    Text("对战：\(skill.versusText)").font(.system(size: 14, weight: .medium, design: .rounded))
-                    Text("单人：\(skill.soloText)").font(.system(size: 14, weight: .medium, design: .rounded)).opacity(0.75)
+        ScrollView(.vertical, showsIndicators: false) {
+            VStack(spacing: 12) {
+                if unlocked {
+                    Character3DView(info)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 230)
+                        .padding(.top, 16)
+                } else {
+                    CharacterBadge(info: info, size: 150, locked: true)
+                        .padding(.top, 20)
                 }
-                .multilineTextAlignment(.center)
+                VStack(spacing: 2) {
+                    Text(unlocked ? info.name : "？？？").font(.system(size: 26, weight: .black, design: .rounded))
+                    if unlocked {
+                        Text("拖动转一转 · 轻点会跳")
+                            .font(.system(size: 12, weight: .semibold, design: .rounded))
+                            .opacity(0.55)
+                    }
+                }
+                HStack(spacing: 6) {
+                    Circle().fill(Theme.tierSwiftUI(info.tier)).frame(width: 12, height: 12)
+                    Text("\(Catalog.shared.set(info.set)?.name ?? "") · \(info.tier) 级")
+                        .font(.system(size: 14, weight: .semibold, design: .rounded)).opacity(0.75)
+                }
+                if let skill = info.skillValue {
+                    VStack(spacing: 4) {
+                        Text(info.tier == 12 ? "主角大招「\(skill.title)」" : "技能「\(skill.title)」")
+                            .font(.system(size: 17, weight: .heavy, design: .rounded)).foregroundStyle(Color(hex: 0xE09A00))
+                        Text("对战：\(skill.versusText)").font(.system(size: 14, weight: .medium, design: .rounded))
+                        Text("单人：\(skill.soloText)").font(.system(size: 14, weight: .medium, design: .rounded)).opacity(0.75)
+                    }
+                    .multilineTextAlignment(.center)
+                }
+                HStack(spacing: 24) {
+                    VStack { Text("\(app.profile.madeCount(info))").font(.title2.bold()); Text("合成次数").font(.caption) }
+                    VStack { Text("\(app.profile.trophyCount(info))").font(.title2.bold()); Text("抢到次数").font(.caption) }
+                }
+                .padding(.top, 4)
+                if unlocked && ARQuickLook.canShow(info) {
+                    Button {
+                        SoundEngine.shared.tap()
+                        ARQuickLook.present(info)
+                    } label: {
+                        Label("放到桌上看看", systemImage: "arkit")
+                            .font(.system(size: 16, weight: .bold, design: .rounded))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                    }
+                    .buttonStyle(.glass)
+                    .padding(.top, 6)
+                }
             }
-            HStack(spacing: 24) {
-                VStack { Text("\(app.profile.madeCount(info))").font(.title2.bold()); Text("合成次数").font(.caption) }
-                VStack { Text("\(app.profile.trophyCount(info))").font(.title2.bold()); Text("抢到次数").font(.caption) }
-            }
-            .padding(.top, 4)
-            Spacer()
+            .foregroundStyle(Theme.ink)
+            .padding(.horizontal, 24)
+            .padding(.bottom, 28)
+            .frame(maxWidth: .infinity)
         }
-        .foregroundStyle(Theme.ink)
-        .padding(.horizontal, 24)
-        .frame(maxWidth: .infinity)
         .background(Theme.cream)
     }
 }
