@@ -56,14 +56,23 @@ upload() {
   fi
 }
 
+# Runs a command with a time limit in seconds (macOS has no `timeout`): a stuck simulator
+# command (or an app that never finishes launching) is reported instead of stalling the job.
+limit() {
+  local secs="$1"; shift
+  perl -e 'alarm shift; exec @ARGV' "$secs" "$@"
+}
+
 shoot() {
   local udid="$1" tag="$2" screen="$3" wait="$4"; shift 4
-  xcrun simctl terminate "$udid" "$BUNDLE" >/dev/null 2>&1 || true
-  xcrun simctl launch "$udid" "$BUNDLE" -uiScreen "$screen" "$@" >/dev/null
+  limit 30 xcrun simctl terminate "$udid" "$BUNDLE" >/dev/null 2>&1 || true
+  if ! limit 60 xcrun simctl launch "$udid" "$BUNDLE" -uiScreen "$screen" "$@" >/dev/null; then
+    echo "TIMEOUT launching $tag-$screen (captured anyway)"
+  fi
   sleep "$wait"
   local f="$OUT/$tag-$screen.png"
   local err
-  if err=$(xcrun simctl io "$udid" screenshot "$f" 2>&1 >/dev/null); then
+  if err=$(limit 40 xcrun simctl io "$udid" screenshot "$f" 2>&1 >/dev/null); then
     echo "captured $f"
     upload "$f" "$tag-$screen.png"
   else
@@ -73,7 +82,7 @@ shoot() {
     if [ -z "$ids" ]; then echo "$err"; return; fi
     for id in $ids; do
       local g="$OUT/$tag-$screen-d$id.png"
-      xcrun simctl io "$udid" screenshot --display="$id" "$g" >/dev/null 2>&1 && {
+      limit 40 xcrun simctl io "$udid" screenshot --display="$id" "$g" >/dev/null 2>&1 && {
         echo "captured $g"
         upload "$g" "$tag-$screen-d$id.png"
       }
