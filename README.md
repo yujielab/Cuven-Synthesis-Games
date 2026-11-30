@@ -30,7 +30,7 @@
 | `App/` | iOS App（XcodeGen 生成工程），角色图在 `App/Resources/Characters`，3D 模型（USDZ）在 `App/Resources/Models` |
 | `server/` | Cloudflare Worker + Durable Object 联机房间服务器 |
 | `tools/` | 角色表生成（自动计算包住整张图的碰撞圆）、3D 模型重建、图标生成脚本 |
-| `.github/workflows/ci.yml` | 测试 + 在 Xcode 27.2 上打包未签名 IPA 并发布到 Releases + iPhone / iPhone Duo 模拟器截图 |
+| `.github/workflows/ci.yml` | 测试 + 在 Xcode 27.2 上打包未签名 IPA 并发布到 Releases；提交信息含 `[shots]` 时再跑 iPhone / iPhone Duo 模拟器截图 |
 | `tools/ci_screenshots.sh` | CI 截图脚本（启动参数 `-uiScreen solo -uiAutoplay YES` 等） |
 
 ## 开发
