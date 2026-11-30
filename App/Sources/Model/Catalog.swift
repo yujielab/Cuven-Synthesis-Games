@@ -74,6 +74,15 @@ final class Catalog {
     }
 
     /// Pixel-art texture with nearest-neighbour filtering (keeps the pixels crisp).
+    /// The character's 3D figure (USDZ, Y-up, metres, feet on y = 0, about 18 cm tall).
+    /// 01–08 and 10 are the sculpted models supplied with the game; the others were rebuilt
+    /// from the character pictures with tools/rebuild_models.py.
+    func modelURL(_ c: CharacterInfo) -> URL? {
+        let name = String(format: "m%02d", c.id)
+        return Bundle.main.url(forResource: name, withExtension: "usdz", subdirectory: "Models")
+            ?? Bundle.main.url(forResource: name, withExtension: "usdz")
+    }
+
     func texture(_ c: CharacterInfo) -> SKTexture {
         if let t = textureCache[c.file] { return t }
         let t = SKTexture(image: image(c))
