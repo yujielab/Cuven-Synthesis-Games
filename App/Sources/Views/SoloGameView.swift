@@ -30,7 +30,7 @@ struct SoloGameView: View {
                     .frame(maxWidth: 340)
                 }
                 if !app.profile.seenSoloCoach && c.drops == 0 && !c.isOver {
-                    CoachMark(text: "按住屏幕左右拖动瞄准\n松手就投下去，同色会合成!")
+                    CoachMark(text: "按住屏幕左右拖动瞄准\n松手就投下去，一样的会合成!")
                 }
                 if c.isOver {
                     Color.black.opacity(0.25).ignoresSafeArea()

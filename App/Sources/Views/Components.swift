@@ -2,7 +2,8 @@ import MergeCore
 import SpriteKit
 import SwiftUI
 
-/// A character drawn on its tier-coloured body disc (the same look as in the jar).
+/// A character picture fitted in a size x size frame (its enclosing circle), with no disc behind it;
+/// in versus an optional seat-colour outline follows the character's own shape.
 struct CharacterBadge: View {
     let info: CharacterInfo?
     var size: CGFloat = 44

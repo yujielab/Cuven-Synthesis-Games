@@ -73,7 +73,6 @@ final class Catalog {
         return img
     }
 
-    /// Pixel-art texture with nearest-neighbour filtering (keeps the pixels crisp).
     /// The character's 3D figure (USDZ, Y-up, metres, feet on y = 0, about 18 cm tall).
     /// 01–08 and 10 are the sculpted models supplied with the game; the others were rebuilt
     /// from the character pictures with tools/rebuild_models.py.
@@ -83,6 +82,7 @@ final class Catalog {
             ?? Bundle.main.url(forResource: name, withExtension: "usdz")
     }
 
+    /// Pixel-art texture with nearest-neighbour filtering (keeps the pixels crisp).
     func texture(_ c: CharacterInfo) -> SKTexture {
         if let t = textureCache[c.file] { return t }
         let t = SKTexture(image: image(c))
@@ -109,7 +109,8 @@ final class Catalog {
 
 /// Colours and visual constants.
 enum Theme {
-    /// Tier ring colours: grey, green, pink, yellow, sky, orange, purple, mint, coral, silver, gold, rainbow.
+    /// Tier colours (tier-number labels, sparkles, album dots): grey, green, pink, yellow, sky,
+    /// orange, purple, mint, coral, silver, gold, rainbow.
     static let tierHex: [UInt32] = [0x9AA0A6, 0x5CC46B, 0xFF8FB8, 0xFFD23F, 0x5BC0EB, 0xFF9F43,
                                     0xA685E2, 0x45D6B5, 0xFF6F61, 0xC9D1D9, 0xF5B700, 0xFF5FA2]
     static let tierNames = ["灰", "绿", "粉", "黄", "天蓝", "橙", "紫", "薄荷", "珊瑚", "银", "金", "彩虹"]

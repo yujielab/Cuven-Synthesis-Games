@@ -115,8 +115,10 @@ private struct FigurePlaceholder: View {
         let scales: [Double] = FigureLayout.scales(count: characters.count)
         let total: Double = max(scales.reduce(0, +), 1)
         let largest: Double = scales.max() ?? 1
-        let unit: CGFloat = max(0, min(size.width * 0.92 / CGFloat(total), size.height * 0.88 / CGFloat(largest)))
-        HStack(alignment: .bottom, spacing: 0) {
+        // Close to the 3D framing (margin, turning room and hop headroom), so the figures do not
+        // visibly shrink or re-space when the 3D scene fades in.
+        let unit: CGFloat = max(0, min(size.width * 0.72 / CGFloat(total), size.height * 0.72 / CGFloat(largest)))
+        HStack(alignment: .bottom, spacing: unit * 0.12) {
             ForEach(characters.indices, id: \.self) { (index: Int) in
                 CharacterBadge(info: characters[index], size: unit * CGFloat(scales[index]))
             }
@@ -298,9 +300,10 @@ private final class FigureStage: NSObject, UIGestureRecognizerDelegate {
             // Cached: build right away, so a repeat display is instant.
             build()
         } else {
-            // Let the 2D pictures reach the screen first, then load the models.
+            // Import the models off the main actor while the 2D pictures show, then build here.
             Task { [weak self] in
-                try? await Task.sleep(for: .milliseconds(30))
+                guard let list: [CharacterInfo] = self?.characters else { return }
+                await FigureLibrary.preload(list)
                 self?.build()
             }
         }
@@ -500,8 +503,10 @@ private final class FigureStage: NSObject, UIGestureRecognizerDelegate {
         let tilt: Double = FigureStage.cameraTilt
 
         let figureTop = Double(extent.top)
-        let restTop: Double = figureTop * (isLineup && idleMotion ? 1.05 : 1.0)
-        let centreY: Double = figureTop / 2
+        // Headroom above the figures when they can hop, so a hop has room without leaving the view.
+        let hopRoom: Double = (interactive || celebrate) ? 1.2 : 1.0
+        let restTop: Double = figureTop * max(hopRoom, isLineup && idleMotion ? 1.05 : 1.0)
+        let centreY: Double = restTop / 2
         let centreX: Double = Double(extent.minX + extent.maxX) / 2
         let halfHeight: Double = max(restTop - centreY, centreY) * FigureStage.margin
         let halfWidth: Double = Double(extent.maxX - extent.minX) / 2 * FigureStage.margin
@@ -579,11 +584,12 @@ private final class FigureStage: NSObject, UIGestureRecognizerDelegate {
         guard now >= figures[index].hopEnds else { return false }
         let figure = figures[index]
 
-        // About 0.35× the figure's height, lowered if the picture has less room above it.
+        // About 0.35× the figure's height, lowered if the picture has less room above it (the
+        // room already counts the 5% stretch in the air), so the head never leaves the view.
         let standing = Double(figure.height * figure.scale)
         let bobRoom: Double = isLineup && idleMotion ? 0.05 : 0
         let room: Double = Double(visibleTop) - standing * (1.07 + bobRoom)
-        let jumpInScene: Double = min(standing * 0.35, max(standing * 0.15, room))
+        let jumpInScene: Double = max(0, min(standing * 0.35, room))
         // The hop node sits inside the slot's scale.
         let jump = CGFloat(jumpInScene / Double(figure.scale))
 
@@ -824,6 +830,16 @@ private struct FigureTemplate {
     var centreZ: Float { (minimum.z + maximum.z) / 2 }
 }
 
+/// Hands a model imported off the main actor back to it. The scene is only touched again on the
+/// main actor, after the import has finished.
+private nonisolated final class LoadedScene: @unchecked Sendable {
+    let scene: SCNScene?
+
+    init(scene: SCNScene?) {
+        self.scene = scene
+    }
+}
+
 /// Small most-recently-used cache of loaded models, keyed by character id.
 private enum FigureLibrary {
     private static let capacity = 12
@@ -835,6 +851,24 @@ private enum FigureLibrary {
         characters.allSatisfy { (info: CharacterInfo) -> Bool in templates[info.id] != nil }
     }
 
+    /// Imports the models that are not cached yet off the main actor (USDZ import is slow, the
+    /// first one in the process especially), then measures and caches them here.
+    static func preload(_ list: [CharacterInfo]) async {
+        for info in list {
+            guard templates[info.id] == nil, !failures.contains(info.id) else { continue }
+            guard let url = Catalog.shared.modelURL(info) else {
+                failures.insert(info.id)
+                continue
+            }
+            let box: LoadedScene = await Task.detached(priority: .userInitiated) { () -> LoadedScene in
+                LoadedScene(scene: try? SCNScene(url: url, options: nil))
+            }.value
+            // Another stage may have loaded it in the meantime.
+            guard templates[info.id] == nil else { continue }
+            _ = store(box.scene, for: info)
+        }
+    }
+
     /// Loads (once) and returns the character's model, or nil if it is missing or broken.
     static func template(for info: CharacterInfo) -> FigureTemplate? {
         if let cached = templates[info.id] {
@@ -842,8 +876,17 @@ private enum FigureLibrary {
             return cached
         }
         guard !failures.contains(info.id) else { return nil }
-        guard let url = Catalog.shared.modelURL(info),
-              let loaded = try? SCNScene(url: url, options: nil) else {
+        guard let url = Catalog.shared.modelURL(info) else {
+            failures.insert(info.id)
+            return nil
+        }
+        return store(try? SCNScene(url: url, options: nil), for: info)
+    }
+
+    /// Measures, prepares and caches a loaded model; a missing or unusable one is remembered
+    /// as a failure.
+    private static func store(_ scene: SCNScene?, for info: CharacterInfo) -> FigureTemplate? {
+        guard let loaded = scene else {
             failures.insert(info.id)
             return nil
         }

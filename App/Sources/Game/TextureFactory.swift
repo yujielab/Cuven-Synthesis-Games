@@ -34,17 +34,23 @@ final class TextureFactory {
         let canvas = side * (1 + 2 * pad)
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
+        // Downsample the picture once, then stamp the small copy (much cheaper than scaling
+        // the full-size picture for every stamp).
+        let shrink = UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format)
+        let small: UIImage = shrink.image { (_: UIGraphicsImageRendererContext) in
+            src.draw(in: CGRect(x: 0, y: 0, width: side, height: side))
+        }
         let img = UIGraphicsImageRenderer(size: CGSize(width: canvas, height: canvas), format: format).image { ctx in
             let c = ctx.cgContext
             if soft > 0 { c.setShadow(offset: .zero, blur: soft * side, color: UIColor.white.cgColor) }
             c.beginTransparencyLayer(auxiliaryInfo: nil)
             let o = pad * side
             let g = grow * side
-            src.draw(in: CGRect(x: o, y: o, width: side, height: side))
+            small.draw(at: CGPoint(x: o, y: o))
             if g > 0 {
                 for k in 0..<16 {
                     let a = CGFloat(k) / 16 * 2 * .pi
-                    src.draw(in: CGRect(x: o + cos(a) * g, y: o + sin(a) * g, width: side, height: side))
+                    small.draw(at: CGPoint(x: o + cos(a) * g, y: o + sin(a) * g))
                 }
             }
             c.setBlendMode(.sourceIn)
@@ -147,7 +153,6 @@ final class TextureFactory {
         }
     }
 
-    /// Golden dashed ring for shielded characters (守护).
     /// Radial rays for the hero entrance.
     func rays(color: UIColor) -> SKTexture {
         make("rays-\(color.hashValue)", size: 512) { c, s in

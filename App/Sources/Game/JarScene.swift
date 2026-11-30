@@ -61,9 +61,16 @@ final class BodyNode: SKNode {
     var sweat: SKSpriteNode?
     private var currentSet = ""
     private var numberLabel: SKLabelNode?
+    /// Tier and size the number label was last laid out for (it is only rebuilt when they change).
+    private var numberKey = ""
 
     func setTierNumber(visible: Bool) {
-        guard visible, tier > 0 else { numberLabel?.removeFromParent(); numberLabel = nil; return }
+        guard visible, tier > 0 else {
+            numberLabel?.removeFromParent()
+            numberLabel = nil
+            numberKey = ""
+            return
+        }
         let label = numberLabel ?? {
             let l = SKLabelNode(fontNamed: "AvenirNext-Heavy")
             l.verticalAlignmentMode = .center
@@ -78,10 +85,13 @@ final class BodyNode: SKNode {
             numberLabel = l
             return l
         }()
+        let key = "\(tier)-\(Int((radius * 4).rounded()))"
+        if key == numberKey { return }
+        numberKey = key
         label.text = "\(tier)"
         let fs = max(9, min(16, radius * 0.42))
         label.fontSize = fs
-        label.fontColor = .white
+        label.fontColor = UIColor(hex: 0x4A3B33)
         label.position = CGPoint(x: 0, y: -radius * 0.72)
         if let bg = label.childNode(withName: "bg") as? SKShapeNode {
             let w = fs * (tier >= 10 ? 1.7 : 1.25), h = fs * 1.2
@@ -97,7 +107,6 @@ final class BodyNode: SKNode {
         owner = body.owner
         super.init()
         glow.alpha = 0
-        glow.zPosition = -2
         glow.color = .white
         glow.colorBlendFactor = 1
         outline.zPosition = -1
@@ -124,8 +133,12 @@ final class BodyNode: SKNode {
         inDanger = danger
         guard changed else { return false }
         currentSet = set
-        shield.size = CGSize(width: radius * 0.56, height: radius * 0.56)
-        shield.position = CGPoint(x: radius * 0.62, y: radius * 0.58)
+        // The node sits at z = tier, so the glow lands at scene z -1: under every character
+        // (z >= 0), above the guide, ghost and danger line. It only shows in the gaps.
+        glow.zPosition = -CGFloat(tier) - 1
+        // The guard badge stays inside the body circle (farthest point about 0.9 r).
+        shield.size = CGSize(width: radius * 0.5, height: radius * 0.5)
+        shield.position = CGPoint(x: radius * 0.45, y: radius * 0.45)
         if tier == 0 {
             let d = radius * 2
             sprite.texture = TextureFactory.shared.bubble()
@@ -185,6 +198,8 @@ final class JarScene: SKScene {
     private var highlightTier: Int?
     /// Seat that may capture (versus): opponent pieces of highlightTier glow in this seat's colour.
     private var highlightSeat: Int?
+    /// Same-tier glow in solo and on your own pieces: a warm gold that stands out on the cream jar.
+    private let highlightColor = UIColor(hex: 0xF5B700)
     var dangerLevel: Double = 0
     var showTierNumbers = false
     /// The seat shown in blue ("me"); the other seat is red.
@@ -201,6 +216,7 @@ final class JarScene: SKScene {
         backgroundColor = .clear
         anchorPoint = .zero
         buildScene()
+        prewarmSilhouettes()
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -211,6 +227,20 @@ final class JarScene: SKScene {
     func jarX(_ sceneX: CGFloat) -> Double { Double(sceneX - margin) }
 
     // MARK: Build
+
+    /// Builds the glow (and versus outline) silhouettes up front, so a new tier appearing
+    /// mid-game does not stall a frame while its merge effects play.
+    private func prewarmSilhouettes() {
+        for s in Set(ownerSets) {
+            for t in 1...Tier.count {
+                guard let info = Catalog.shared.character(set: s, tier: t) else { continue }
+                _ = TextureFactory.shared.silhouette(info, grow: PieceLook.glowGrow, soft: PieceLook.glowSoft)
+                if versus {
+                    _ = TextureFactory.shared.silhouette(info, grow: PieceLook.outlineGrow)
+                }
+            }
+        }
+    }
 
     private func buildScene() {
         let w = CGFloat(config.width), h = CGFloat(config.height)
@@ -288,9 +318,11 @@ final class JarScene: SKScene {
                 nodes[b.id] = node
                 jar.addChild(node)
                 if bornFromMerge.remove(b.id) != nil {
+                    // Grows into its circle; never larger than it, so it never covers a neighbour.
                     node.setScale(0.6)
-                    node.run(.sequence([.scale(to: 1.15, duration: 0.09), .scale(to: 0.97, duration: 0.08),
-                                        .scale(to: 1.0, duration: 0.07)]))
+                    let grow = SKAction.scale(to: 1.0, duration: 0.14)
+                    grow.timingMode = .easeOut
+                    node.run(grow)
                 }
             }
             let set = b.tier == 0 ? "" : ownerSets[min(b.owner, ownerSets.count - 1)]
@@ -334,10 +366,13 @@ final class JarScene: SKScene {
     private func updateSweat(_ node: BodyNode, danger: Bool) {
         if danger && node.sweat == nil && node.tier > 0 {
             let s = SKSpriteNode(texture: TextureFactory.shared.drop())
-            s.size = CGSize(width: max(10, node.radius * 0.4), height: max(10, node.radius * 0.4))
-            s.position = CGPoint(x: node.radius * 0.8, y: node.radius * 0.7)
+            // Kept inside the body circle, so it never covers a neighbour.
+            let side: CGFloat = max(8, node.radius * 0.32)
+            s.size = CGSize(width: side, height: side)
+            s.position = CGPoint(x: node.radius * 0.55, y: node.radius * 0.5)
             s.zPosition = 5
-            s.run(.repeatForever(.sequence([.moveBy(x: 0, y: -6, duration: 0.35), .moveBy(x: 0, y: 6, duration: 0)])))
+            let slide: CGFloat = node.radius * 0.15
+            s.run(.repeatForever(.sequence([.moveBy(x: 0, y: -slide, duration: 0.35), .moveBy(x: 0, y: slide, duration: 0)])))
             node.addChild(s)
             node.sweat = s
         } else if !danger, let s = node.sweat {
@@ -354,26 +389,27 @@ final class JarScene: SKScene {
             node.leanVel *= 0.82
             node.lean += node.leanVel * min(d * 60, 2) * 0.5
             node.sprite.zRotation = node.lean
-            // squash recovery + idle breathing
+            // squash recovery + idle breathing; both only ever shrink the picture (scale <= 1),
+            // so it never grows past its circle into a touching neighbour.
             node.squash *= max(0, 1 - d * 9)
-            let breathe = 0.018 * CGFloat(sin(time * 2.2 + Double(node.bodyId)))
+            let breathe: CGFloat = 0.009 * (CGFloat(sin(time * 2.2 + Double(node.bodyId))) - 1)
             node.sprite.yScale = 1 - node.squash + breathe
-            node.sprite.xScale = 1 + node.squash * 0.6
+            node.sprite.xScale = 1
             // highlight glow (in the character's shape)
             var glowAlpha: CGFloat = 0
             if let t = highlightTier, node.tier == t {
                 if versus, let seat = highlightSeat {
-                    node.glow.color = node.owner == seat ? .white : seatUIColor(seat)
+                    node.glow.color = node.owner == seat ? highlightColor : seatUIColor(seat)
                     glowAlpha = (node.owner == seat ? 0.6 : 0.95) * pulse
                 } else {
-                    node.glow.color = .white
+                    node.glow.color = highlightColor
                     glowAlpha = 0.85 * pulse
                 }
             }
             node.glow.alpha = glowAlpha
             node.shield.alpha = node.shielded ? 1 : 0
             if node.shielded {
-                node.shield.position.y = node.radius * 0.58 + 2 * CGFloat(sin(time * 3 + Double(node.bodyId)))
+                node.shield.position.y = node.radius * 0.45 + 1.5 * CGFloat(sin(time * 3 + Double(node.bodyId)))
             }
             // In danger (poking above the line for a while): a soft red pulse.
             if node.inDanger && node.tier > 0 {
@@ -395,8 +431,7 @@ final class JarScene: SKScene {
     private func flip(_ node: BodyNode) {
         let s = node.sprite
         s.removeAction(forKey: "flip")
-        s.run(.sequence([.scaleX(to: 0.05, duration: 0.08), .scaleX(to: 1.2, duration: 0.09), .scaleX(to: 1, duration: 0.06)]),
-              withKey: "flip")
+        s.run(.sequence([.scaleX(to: 0.05, duration: 0.08), .scaleX(to: 1, duration: 0.12)]), withKey: "flip")
         sparkles(at: node.position, color: seatUIColor(node.owner), count: 8, spread: node.radius * 1.4)
     }
 
@@ -410,6 +445,8 @@ final class JarScene: SKScene {
             held.isHidden = true
             ghost.isHidden = true
             guide.isHidden = true
+            highlightTier = nil
+            highlightSeat = nil
             return
         }
         held.isHidden = false
@@ -469,6 +506,12 @@ final class JarScene: SKScene {
             }
         }
         landY = min(landY, config.spawnY)
+        // No room below the held piece: a preview there would overlap it (or the pile).
+        if landY > config.spawnY - 2 * r {
+            ghost.isHidden = true
+            guide.isHidden = true
+            return
+        }
         let g = scenePoint(Vec2(cx, landY))
         ghost.isHidden = false
         ghost.position = g
@@ -531,7 +574,7 @@ final class JarScene: SKScene {
         case .bubblePopped(_, let target, let newTier, let prev, let owner, _):
             if let n = nodes[target] {
                 sparkles(at: n.position, color: .white, count: 16, spread: n.radius * 2)
-                n.run(.sequence([.scale(to: 1.2, duration: 0.08), .scale(to: 1, duration: 0.1)]))
+                n.run(.sequence([.scale(to: 0.88, duration: 0.08), .scale(to: 1, duration: 0.1)]))
                 if versus && prev != owner {
                     floatText("彩虹抢夺!", at: CGPoint(x: n.position.x, y: n.position.y + 30), color: seatUIColor(owner), size: 18)
                 } else {
@@ -670,16 +713,19 @@ final class JarScene: SKScene {
         addChild(layer)
         let shade = SKSpriteNode(color: UIColor(white: 0, alpha: 0.35), size: size)
         shade.anchorPoint = .zero
+        shade.zPosition = 0
         layer.addChild(shade)
         let rays = SKSpriteNode(texture: TextureFactory.shared.rays(color: color))
         rays.size = CGSize(width: size.height * 1.6, height: size.height * 1.6)
         rays.position = CGPoint(x: size.width / 2, y: size.height * 0.55)
         rays.run(.repeatForever(.rotate(byAngle: .pi, duration: 3)))
+        rays.zPosition = 1
         layer.addChild(rays)
         let hero = SKSpriteNode(texture: Catalog.shared.texture(character))
         hero.size = CGSize(width: size.width * 0.78, height: size.width * 0.78)
         hero.position = CGPoint(x: size.width / 2, y: size.height * 0.56)
         hero.setScale(0.1)
+        hero.zPosition = 2
         layer.addChild(hero)
         hero.run(.sequence([.scale(to: 1.12, duration: 0.18), .scale(to: 1, duration: 0.1),
                             .repeatForever(.sequence([.moveBy(x: 0, y: 6, duration: 0.25), .moveBy(x: 0, y: -6, duration: 0.25)]))]))
@@ -688,12 +734,14 @@ final class JarScene: SKScene {
         label.fontSize = 40
         label.fontColor = .white
         label.position = CGPoint(x: size.width / 2, y: size.height * 0.2)
+        label.zPosition = 3
         layer.addChild(label)
         let sub = SKLabelNode(fontNamed: "PingFangSC-Semibold")
         sub.text = subtitle
         sub.fontSize = 18
         sub.fontColor = .white
         sub.position = CGPoint(x: size.width / 2, y: size.height * 0.2 - 30)
+        sub.zPosition = 3
         layer.addChild(sub)
         layer.alpha = 0
         layer.run(.sequence([.fadeIn(withDuration: 0.12), .wait(forDuration: 1.25), .fadeOut(withDuration: 0.25), .removeFromParent()]))

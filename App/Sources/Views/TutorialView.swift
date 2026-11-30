@@ -11,7 +11,7 @@ struct TutorialView: View {
             PlayfulBackground()
             VStack(spacing: 10) {
                 TabView(selection: $page) {
-                    TutorialPage(title: "同色就能合成",
+                    TutorialPage(title: "一样的就能合成",
                                  text: "拖动瞄准，松手投放。两只一样的角色碰到一起，就合成下一级。连续合成会越来越响！",
                                  demo: AnyView(MergeDemo())).tag(0)
                     TutorialPage(title: "对战：轮流投放",
@@ -64,13 +64,13 @@ private struct MergeDemo: View {
             let phase = tl.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2.4) / 2.4
             ZStack {
                 if phase < 0.5 {
-                    let x = 70 * (1 - phase * 2)
+                    let x = 35 + 40 * (1 - phase * 2)
                     CharacterBadge(info: Catalog.shared.character(set: "A", tier: 1), size: 70).offset(x: -x)
                     CharacterBadge(info: Catalog.shared.character(set: "A", tier: 1), size: 70).offset(x: x)
                 } else {
                     let s = phase < 0.6 ? 0.7 + (phase - 0.5) * 5 : 1.0
                     CharacterBadge(info: Catalog.shared.character(set: "A", tier: 2), size: 92).scaleEffect(s)
-                    Text("灰 + 灰 = 绿!").font(.system(size: 20, weight: .black, design: .rounded))
+                    Text("1 级 + 1 级 = 2 级!").font(.system(size: 20, weight: .black, design: .rounded))
                         .foregroundStyle(Theme.tierSwiftUI(2)).offset(y: -80)
                 }
             }
@@ -112,7 +112,7 @@ private struct CaptureDemo: View {
                 if phase < 0.5 {
                     CharacterBadge(info: Catalog.shared.character(set: "B", tier: 4), size: 74, seat: 1).offset(y: 40)
                     CharacterBadge(info: Catalog.shared.character(set: "C", tier: 4), size: 74, seat: 0)
-                        .offset(y: -100 + 140 * phase * 2 * 0.72)
+                        .offset(y: -100 + 66 * phase * 2)
                 } else {
                     CharacterBadge(info: Catalog.shared.character(set: "C", tier: 5), size: 92, seat: 0)
                         .offset(y: 30).scaleEffect(phase < 0.6 ? 0.8 + (phase - 0.5) * 2 : 1)

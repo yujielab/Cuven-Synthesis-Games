@@ -78,7 +78,7 @@ struct HomeView: View {
                 .foregroundStyle(LinearGradient(colors: [Color(hex: 0xFF8A3D), Color(hex: 0xFF5FA2)],
                                                 startPoint: .leading, endPoint: .trailing))
                 .shadow(color: .white, radius: 0, x: 0, y: 3)
-            Text("同色就能合成 · 你回合的合成都归你")
+            Text("一样的就能合成 · 你回合的合成都归你")
                 .font(.system(size: 14, weight: .semibold, design: .rounded))
                 .foregroundStyle(Theme.ink.opacity(0.7))
         }
