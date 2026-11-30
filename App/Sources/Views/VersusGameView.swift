@@ -69,6 +69,7 @@ struct OnlineGameView: View {
 struct VersusBoard: View {
     let controller: VersusController
     @Environment(AppModel.self) private var app
+    @Environment(\.scenePhase) private var scenePhase
     @State private var showPause = false
 
     private var c: VersusController { controller }
@@ -120,6 +121,10 @@ struct VersusBoard: View {
             if !app.profile.seenVersusCoach { app.updateProfile { $0.seenVersusCoach = true } }
         }
         .onAppear { SoundEngine.shared.playMusic(set: c.setup.sets[c.localSeat]) }
+        .onChange(of: scenePhase) { _, phase in
+            // Leaving the app mid-match against the computer opens the pause menu (online can't pause).
+            if phase != .active && !c.isOnline && !c.finished { c.paused = true; showPause = true }
+        }
     }
 
     // MARK: Panels

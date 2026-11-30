@@ -19,15 +19,6 @@ struct SetPickerView: View {
                     ForEach(Catalog.shared.sets) { set in
                         setCard(set)
                     }
-                    if mode == .versusAI {
-                        Picker("难度", selection: $level) {
-                            ForEach(AILevel.allCases, id: \.self) { Text($0.title).tag($0) }
-                        }
-                        .pickerStyle(.segmented)
-                        .padding(.horizontal, 4)
-                    }
-                    BigButton(title: startTitle, icon: "play.fill", tint: Theme.accent) { start() }
-                        .padding(.top, 4)
                     if mode == .solo {
                         let day = Daily.dayKey()
                         let dset = Daily.set(day)
@@ -41,12 +32,38 @@ struct SetPickerView: View {
                 .frame(maxWidth: 600)
                 .frame(maxWidth: .infinity)
             }
+            .safeAreaInset(edge: .bottom) { startBar }
         }
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
             selected = app.profile.lastSet
             level = AILevel(rawValue: app.profile.lastAILevel) ?? .normal
+        }
+    }
+
+    /// Difficulty and the start button stay pinned at the bottom, so starting never needs a scroll.
+    private var startBar: some View {
+        VStack(spacing: 10) {
+            if mode == .versusAI {
+                Picker("难度", selection: $level) {
+                    ForEach(AILevel.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal, 4)
+            }
+            BigButton(title: startTitle, icon: "play.fill", tint: Theme.accent) { start() }
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 18)
+        .padding(.bottom, 6)
+        .frame(maxWidth: 600)
+        .frame(maxWidth: .infinity)
+        .background {
+            LinearGradient(stops: [.init(color: Theme.creamDeep.opacity(0), location: 0),
+                                   .init(color: Theme.creamDeep.opacity(0.94), location: 0.3)],
+                           startPoint: .top, endPoint: .bottom)
+                .ignoresSafeArea(edges: .bottom)
         }
     }
 

@@ -471,14 +471,15 @@ final class VersusController: JarSceneDriver {
         scene.setHeld(tier: nil, owner: 0, x: aimX)
         refreshHUD()
         guard !recorded, let app else { return }
-        if w == localSeat { SoundEngine.shared.win(); Haptics.shared.success() } else { SoundEngine.shared.lose() }
-        recorded = true
         let won = w == localSeat
+        let draw = w == nil
+        if won { SoundEngine.shared.win(); Haptics.shared.success() } else if draw { SoundEngine.shared.crown() } else { SoundEngine.shared.lose() }
+        recorded = true
         let made = madeTiers.compactMap { Catalog.shared.character(set: sets[localSeat], tier: $0) }
         var xp: Int
         switch opponent {
-        case .ai(let l): xp = won ? 22 + 10 * l.rawValue : 8
-        case .online: xp = won ? 45 : 18
+        case .ai(let l): xp = won ? 22 + 10 * l.rawValue : (draw ? 15 + 5 * l.rawValue : 8)
+        case .online: xp = won ? 45 : (draw ? 30 : 18)
         }
         xp += min(captures[localSeat], 20)
         let online = isOnline
@@ -486,10 +487,11 @@ final class VersusController: JarSceneDriver {
         let myChain = bestChain[localSeat]
         let myHeroes = heroes[localSeat]
         report = app.record(made: made, captured: capturedChars, xp: xp) { p in
+            // A draw counts as neither a win nor a loss.
             if online {
-                if won { p.onlineWins += 1 } else { p.onlineLosses += 1 }
+                if won { p.onlineWins += 1 } else if !draw { p.onlineLosses += 1 }
             } else {
-                if won { p.versusWins += 1 } else { p.versusLosses += 1 }
+                if won { p.versusWins += 1 } else if !draw { p.versusLosses += 1 }
                 if won, let level { p.aiWins[String(level.rawValue), default: 0] += 1 }
             }
             p.bestChain = max(p.bestChain, myChain)

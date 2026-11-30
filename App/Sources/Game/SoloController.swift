@@ -208,7 +208,13 @@ final class SoloController: JarSceneDriver {
         clearSave()
         scene.aimEnabled = false
         scene.setHeld(tier: nil, owner: 0, x: aimX)
-        SoundEngine.shared.lose()
+        // A new record ends on a celebration, matching the 新纪录! headline.
+        if game.score > best && game.score > 0 {
+            SoundEngine.shared.win()
+            Haptics.shared.success()
+        } else {
+            SoundEngine.shared.lose()
+        }
         guard !recorded, let app else { return }
         recorded = true
         let made = madeTiers.compactMap { Catalog.shared.character(set: set, tier: $0) }
