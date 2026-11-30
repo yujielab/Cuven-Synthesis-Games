@@ -117,12 +117,12 @@ run_device() {
     return
   fi
   shoot "$udid" "$tag" home 6 -uiUnlockAll YES
-  shoot "$udid" "$tag" tutorial 5
-  shoot "$udid" "$tag" picker 5
-  shoot "$udid" "$tag" album 5
+  shoot "$udid" "$tag" tutorial 8
+  shoot "$udid" "$tag" picker 9
+  shoot "$udid" "$tag" album 8
   shoot "$udid" "$tag" album3d 9 -uiUnlockAll YES -uiCharacter 22
-  shoot "$udid" "$tag" lobby 5
-  shoot "$udid" "$tag" settings 5
+  shoot "$udid" "$tag" lobby 8
+  shoot "$udid" "$tag" settings 9
   shoot "$udid" "$tag" solo 28 -uiAutoplay YES -uiSet B
   shoot "$udid" "$tag" versus 50 -uiAutoplay YES -uiSet C
   shoot "$udid" "$tag" result 75 -uiAutoplay YES -uiTurns 5
