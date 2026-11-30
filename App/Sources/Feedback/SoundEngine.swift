@@ -3,11 +3,15 @@ import Foundation
 import MergeCore
 
 /// All sounds are synthesised at launch (no audio files): soft pops, a pentatonic
-/// merge scale per character set, and short jingles.
+/// merge scale per character set, short jingles, and a looping lullaby per set.
 final class SoundEngine {
     static let shared = SoundEngine()
 
     var enabled = true
+    /// Background music (separate from sound effects).
+    var musicEnabled = true {
+        didSet { if musicEnabled != oldValue { updateMusic() } }
+    }
 
     private let engine = AVAudioEngine()
     private var players: [AVAudioPlayerNode] = []
@@ -17,6 +21,16 @@ final class SoundEngine {
     private var sfx: [String: AVAudioPCMBuffer] = [:]
     private var started = false
     private var lastPlay: [String: TimeInterval] = [:]
+
+    private let musicPlayer = AVAudioPlayerNode()
+    private let musicVolume: Float = 0.3
+    private var wantedMusic: Synth.Timbre?
+    private var playingMusic: Synth.Timbre?
+    private var musicCache: [Synth.Timbre: AVAudioPCMBuffer] = [:]
+    private var rendering: Set<Synth.Timbre> = []
+    private var rampToken = 0
+    private var duckToken = 0
+    private var observers: [NSObjectProtocol] = []
 
     static let sampleRate: Double = Synth.sampleRate
 
@@ -28,21 +42,44 @@ final class SoundEngine {
             engine.connect(p, to: engine.mainMixerNode, format: format)
             players.append(p)
         }
+        engine.attach(musicPlayer)
+        engine.connect(musicPlayer, to: engine.mainMixerNode, format: format)
+        musicPlayer.volume = 0
         engine.mainMixerNode.outputVolume = 0.8
         buildSounds()
+        observeSession()
     }
 
     func start() {
-        guard !started else { return }
+        guard !started || !engine.isRunning else { return }
         do {
             try AVAudioSession.sharedInstance().setCategory(.ambient, mode: .default, options: [.mixWithOthers])
             try AVAudioSession.sharedInstance().setActive(true)
             try engine.start()
             for p in players { p.play() }
             started = true
+            // A stopped engine drops scheduled buffers: start the loop again.
+            playingMusic = nil
+            updateMusic()
         } catch {
             started = false
         }
+    }
+
+    /// Restarts after interruptions (calls, Siri), route changes (headphones) and when
+    /// another app starts or stops playing music.
+    private func observeSession() {
+        let nc = NotificationCenter.default
+        observers.append(nc.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { _ in
+            MainActor.assumeIsolated { SoundEngine.shared.started = false; SoundEngine.shared.start() }
+        })
+        observers.append(nc.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { note in
+            let ended = (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt) == AVAudioSession.InterruptionType.ended.rawValue
+            MainActor.assumeIsolated { if ended { SoundEngine.shared.started = false; SoundEngine.shared.start() } }
+        })
+        observers.append(nc.addObserver(forName: AVAudioSession.silenceSecondaryAudioHintNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { SoundEngine.shared.updateMusic() }
+        })
     }
 
     private func play(_ buffer: AVAudioPCMBuffer?, key: String, minGap: TimeInterval = 0.03, volume: Float = 1) {
@@ -75,16 +112,103 @@ final class SoundEngine {
     func land(strength: Double) { play(sfx["land"], key: "land", minGap: 0.07, volume: Float(0.25 + 0.5 * strength)) }
     func capture() { play(sfx["capture"], key: "capture", minGap: 0.08) }
     func skill() { play(sfx["skill"], key: "skill", minGap: 0.1) }
-    func hero() { play(sfx["hero"], key: "hero", minGap: 0.5) }
+    func hero() { duckMusic(1.8); play(sfx["hero"], key: "hero", minGap: 0.5) }
     func bubble() { play(sfx["bubble"], key: "bubble", minGap: 0.08) }
     func overflow() { play(sfx["overflow"], key: "overflow", minGap: 0.2) }
     func tick() { play(sfx["tick"], key: "tick", minGap: 0.2, volume: 0.5) }
     func swap() { play(sfx["swap"], key: "swap", minGap: 0.05, volume: 0.6) }
     func tap() { play(sfx["tap"], key: "tap", minGap: 0.05, volume: 0.5) }
-    func win() { play(sfx["win"], key: "win", minGap: 1) }
-    func lose() { play(sfx["lose"], key: "lose", minGap: 1) }
-    func crown() { play(sfx["crown"], key: "crown", minGap: 0.5) }
+    func win() { duckMusic(2.2); play(sfx["win"], key: "win", minGap: 1) }
+    func lose() { duckMusic(2.0); play(sfx["lose"], key: "lose", minGap: 1) }
+    func crown() { duckMusic(2.0); play(sfx["crown"], key: "crown", minGap: 0.5) }
     func yourTurn() { play(sfx["turn"], key: "turn", minGap: 0.5, volume: 0.6) }
+
+    // MARK: Music
+
+    /// Plays (or keeps playing) the looping music of a character set.
+    func playMusic(set: String) {
+        wantedMusic = Synth.timbre(forSet: set)
+        updateMusic()
+    }
+
+    func stopMusic() {
+        wantedMusic = nil
+        updateMusic()
+    }
+
+    private func updateMusic() {
+        // Stay quiet while the player listens to their own music.
+        let silenced = AVAudioSession.sharedInstance().secondaryAudioShouldBeSilencedHint
+        let target = musicEnabled && !silenced ? wantedMusic : nil
+        if target == playingMusic && (target == nil || musicPlayer.isPlaying) { return }
+        guard let target else {
+            playingMusic = nil
+            ramp(to: 0, over: 0.5) { [weak self] in self?.musicPlayer.stop() }
+            return
+        }
+        guard musicCache[target] != nil else {
+            render(target)
+            return
+        }
+        let wasPlaying = playingMusic != nil && musicPlayer.isPlaying
+        playingMusic = target
+        ramp(to: 0, over: wasPlaying ? 0.3 : 0) { [weak self] in
+            guard let self, self.playingMusic == target else { return }
+            if !self.started || !self.engine.isRunning { self.start() }
+            guard self.started, self.engine.isRunning, let buffer = self.musicCache[target] else { return }
+            self.musicPlayer.stop()
+            self.musicPlayer.scheduleBuffer(buffer, at: nil, options: .loops, completionHandler: nil)
+            self.musicPlayer.play()
+            self.ramp(to: self.musicVolume, over: 1.2)
+        }
+    }
+
+    private func render(_ timbre: Synth.Timbre) {
+        guard !rendering.contains(timbre) else { return }
+        rendering.insert(timbre)
+        Task {
+            let samples = await Self.renderMusic(timbre)
+            rendering.remove(timbre)
+            // Keep at most two loops in memory (about 4 MB each).
+            if musicCache.count >= 2, let old = musicCache.keys.first(where: { $0 != wantedMusic }) { musicCache[old] = nil }
+            musicCache[timbre] = buffer(samples)
+            updateMusic()
+        }
+    }
+
+    @concurrent nonisolated private static func renderMusic(_ timbre: Synth.Timbre) async -> [Float] {
+        Synth.music(timbre)
+    }
+
+    /// Lowers the music under a jingle, then brings it back.
+    private func duckMusic(_ seconds: Double) {
+        guard enabled, playingMusic != nil else { return }
+        duckToken += 1
+        let token = duckToken
+        ramp(to: musicVolume * 0.2, over: 0.12)
+        Task {
+            try? await Task.sleep(for: .seconds(seconds))
+            guard token == duckToken, playingMusic != nil else { return }
+            ramp(to: musicVolume, over: 0.8)
+        }
+    }
+
+    /// Smooth volume change (20 ms steps); a newer ramp cancels an older one.
+    private func ramp(to volume: Float, over seconds: Double, then done: (@MainActor () -> Void)? = nil) {
+        rampToken += 1
+        let token = rampToken
+        let from = musicPlayer.volume
+        let steps = Int(seconds / 0.02)
+        guard steps > 0 else { musicPlayer.volume = volume; done?(); return }
+        Task {
+            for i in 1...steps {
+                try? await Task.sleep(for: .milliseconds(20))
+                guard token == rampToken else { return }
+                musicPlayer.volume = from + (volume - from) * Float(i) / Float(steps)
+            }
+            done?()
+        }
+    }
 
     // MARK: Synthesis (waveforms come from MergeCore.Synth, which is unit-tested)
 

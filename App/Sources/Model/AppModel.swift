@@ -70,6 +70,7 @@ struct Settings: Codable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         sound = (try? c.decode(Bool.self, forKey: .sound)) ?? true
         haptics = (try? c.decode(Bool.self, forKey: .haptics)) ?? true
+        music = (try? c.decode(Bool.self, forKey: .music)) ?? true
         gentle = (try? c.decode(Bool.self, forKey: .gentle)) ?? false
         tierNumbers = (try? c.decode(Bool.self, forKey: .tierNumbers)) ?? false
         serverURL = (try? c.decode(String.self, forKey: .serverURL)) ?? "https://merge-party.cuven-team.workers.dev"
@@ -77,6 +78,7 @@ struct Settings: Codable {
 
     var sound: Bool = true
     var haptics: Bool = true
+    var music: Bool = true
     /// Gentle mode: no heartbeat / danger pressure effects.
     var gentle: Bool = false
     /// Colour-blind friendly: print the tier number on every ring.
@@ -172,6 +174,7 @@ final class AppModel {
             profile.nickname = names[Int.random(in: 0..<names.count)] + String(Int.random(in: 10...99))
         }
         SoundEngine.shared.enabled = settings.sound
+        SoundEngine.shared.musicEnabled = settings.music
         Haptics.shared.enabled = settings.haptics
         showTutorial = !profile.seenTutorial
     }
@@ -181,6 +184,7 @@ final class AppModel {
     func updateSettings(_ change: (inout Settings) -> Void) {
         change(&settings)
         SoundEngine.shared.enabled = settings.sound
+        SoundEngine.shared.musicEnabled = settings.music
         Haptics.shared.enabled = settings.haptics
         if let data = try? JSONEncoder().encode(settings) { UserDefaults.standard.set(data, forKey: Self.settingsKey) }
     }

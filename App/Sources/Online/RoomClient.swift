@@ -55,13 +55,15 @@ final class RoomClient {
         return code
     }
 
-    /// Whether a room code exists and has a free seat.
-    func checkRoom(_ code: String) async -> (exists: Bool, full: Bool) {
+    /// Whether a room code exists and has a free seat. `reachable` is false when the
+    /// server could not be reached at all (so the lobby can say "check your network").
+    func checkRoom(_ code: String) async -> (reachable: Bool, exists: Bool, full: Bool) {
         var req = URLRequest(url: baseURL.appending(path: "api/rooms/\(code)"))
         req.timeoutInterval = 8
-        guard let (data, _) = try? await URLSession.shared.data(for: req),
-              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return (false, false) }
-        return ((obj["exists"] as? Bool) ?? false, (obj["full"] as? Bool) ?? false)
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              let status = (resp as? HTTPURLResponse)?.statusCode, status == 200 || status == 404,
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return (false, false, false) }
+        return (true, (obj["exists"] as? Bool) ?? false, (obj["full"] as? Bool) ?? false)
     }
 
     // MARK: WebSocket

@@ -119,6 +119,7 @@ struct VersusBoard: View {
         .onChange(of: c.turnsLeft[c.localSeat]) { _, _ in
             if !app.profile.seenVersusCoach { app.updateProfile { $0.seenVersusCoach = true } }
         }
+        .onAppear { SoundEngine.shared.playMusic(set: c.setup.sets[c.localSeat]) }
     }
 
     // MARK: Panels

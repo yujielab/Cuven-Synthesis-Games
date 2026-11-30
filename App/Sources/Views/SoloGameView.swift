@@ -51,6 +51,7 @@ struct SoloGameView: View {
         .statusBarHidden()
         .onAppear {
             if controller == nil { controller = SoloController(set: set, daily: daily, app: app) }
+            SoundEngine.shared.playMusic(set: set)
         }
         .onDisappear {
             controller?.save()

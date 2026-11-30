@@ -8,28 +8,34 @@ struct OnlineLobbyView: View {
     @State private var code = ""
     @State private var error: String?
     @State private var busy = false
+    /// The last join failed for network reasons: offer a retry with the same code.
+    @State private var canRetry = false
 
     enum Mode { case choose, hosting, joining, waitingJoin }
 
     var body: some View {
         ZStack {
             PlayfulBackground()
-            VStack(spacing: 18) {
-                Text("联机对战").font(.system(size: 30, weight: .black, design: .rounded)).foregroundStyle(Theme.ink)
-                CharacterBadge(info: Catalog.shared.crown(of: app.profile.lastSet), size: 90)
-                switch mode {
-                case .choose: chooser
-                case .hosting: hosting
-                case .joining: joining
-                case .waitingJoin: waitingJoin
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(spacing: 16) {
+                    Text("联机对战").font(.system(size: 30, weight: .black, design: .rounded)).foregroundStyle(Theme.ink)
+                    CharacterBadge(info: Catalog.shared.crown(of: app.profile.lastSet), size: mode == .joining ? 64 : 90)
+                    switch mode {
+                    case .choose: chooser
+                    case .hosting: hosting
+                    case .joining: joining
+                    case .waitingJoin: waitingJoin
+                    }
+                    if let error {
+                        Text(error).font(.system(size: 14, weight: .bold, design: .rounded)).foregroundStyle(.red)
+                            .multilineTextAlignment(.center)
+                    }
                 }
-                if let error {
-                    Text(error).font(.system(size: 14, weight: .bold, design: .rounded)).foregroundStyle(.red)
-                }
-                Spacer()
+                .padding(.horizontal, 24).padding(.vertical, 16)
+                .frame(maxWidth: 520)
+                .frame(maxWidth: .infinity)
             }
-            .padding(24)
-            .frame(maxWidth: 520)
+            .scrollBounceBehavior(.basedOnSize)
         }
         .navigationBarTitleDisplayMode(.inline)
         .onDisappear {
@@ -86,7 +92,12 @@ struct OnlineLobbyView: View {
             }
             .foregroundStyle(Theme.ink)
             keypad
-            Button("返回") { mode = .choose; code = "" }.buttonStyle(.glass)
+            HStack(spacing: 12) {
+                Button("返回") { mode = .choose; code = ""; error = nil; canRetry = false }.buttonStyle(.glass)
+                if canRetry && code.count == 4 {
+                    Button("重试") { Task { await join() } }.buttonStyle(.glassProminent).disabled(busy)
+                }
+            }
         }
     }
 
@@ -100,6 +111,7 @@ struct OnlineLobbyView: View {
                     Button {
                         SoundEngine.shared.tap()
                         Haptics.shared.select()
+                        canRetry = false
                         if k == "⌫" { if !code.isEmpty { code.removeLast() } } else if code.count < 4 { code.append(k) }
                         if code.count == 4 { Task { await join() } }
                     } label: {
@@ -170,6 +182,7 @@ struct OnlineLobbyView: View {
             c.connect(code: code, name: app.nickname, set: app.profile.lastSet)
         } catch {
             self.error = "创建房间失败，请检查网络后重试"
+            mode = .choose
             app.room = nil
         }
     }
@@ -180,6 +193,12 @@ struct OnlineLobbyView: View {
         defer { busy = false }
         let c = makeClient()
         let info = await c.checkRoom(code)
+        guard info.reachable else {
+            error = "连不上服务器，请检查网络后重试"
+            canRetry = true
+            app.room = nil
+            return
+        }
         guard info.exists else {
             error = "找不到房间 \(code)，请确认房间码"
             code = ""

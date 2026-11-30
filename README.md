@@ -49,4 +49,4 @@ npx wrangler deploy                        # 部署
 brew install xcodegen && cd App && xcodegen generate && open MergeParty.xcodeproj
 ```
 
-角色图片由玩家提供，仅供个人娱乐，不用于商业发行。音效与特效均为程序生成。
+角色图片由玩家提供，仅供个人娱乐，不用于商业发行。音乐、音效与特效均为程序生成。

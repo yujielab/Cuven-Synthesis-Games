@@ -90,7 +90,8 @@ final class AudioTests: XCTestCase {
 
     func testRenderWavsForInspection() throws {
         guard let dir = ProcessInfo.processInfo.environment["WAV_DIR"] else { throw XCTSkip("set WAV_DIR") }
-        for (name, s) in allSounds {
+        let music = Synth.Timbre.allCases.map { ("music-\($0)", Synth.music($0)) }
+        for (name, s) in allSounds + music {
             var data = Data()
             func u32(_ v: UInt32) { withUnsafeBytes(of: v.littleEndian) { data.append(contentsOf: $0) } }
             func u16(_ v: UInt16) { withUnsafeBytes(of: v.littleEndian) { data.append(contentsOf: $0) } }
@@ -138,5 +139,63 @@ final class HapticTests: XCTestCase {
         XCTAssertLessThan(beat, HapticCurve.merge(chain: 1)[0].intensity)
         XCTAssertGreaterThan(HapticCurve.heartbeatInterval(danger: 0), HapticCurve.heartbeatInterval(danger: 1))
         XCTAssertNil(HapticCurve.land(strength: 0.1), "tiny bumps are not felt")
+    }
+}
+
+final class MusicTests: XCTestCase {
+    func testMusicLoopsSeamlesslyWithoutClicks() {
+        for t in Synth.Timbre.allCases {
+            let s = Synth.music(t)
+            XCTAssertEqual(Double(s.count) / Synth.sampleRate, Synth.song(t).seconds, accuracy: 0.01)
+            XCTAssertGreaterThan(Synth.song(t).seconds, 15, "\(t) loop too short to stay pleasant")
+            XCTAssertFalse(s.contains { $0.isNaN || $0.isInfinite }, "\(t)")
+            let peak = s.map(abs).max() ?? 0
+            XCTAssertLessThanOrEqual(peak, 0.61, "\(t)")
+            XCTAssertGreaterThan(peak, 0.3, "\(t)")
+            // The jump across the loop point must be as small as any other sample step.
+            XCTAssertLessThan(abs(s[0] - s[s.count - 1]), 0.05, "\(t) has an audible loop seam")
+            var maxJump: Float = 0
+            for i in 1..<s.count { maxJump = max(maxJump, abs(s[i] - s[i - 1])) }
+            XCTAssertLessThan(maxJump, 0.2, "\(t) has a click")
+        }
+    }
+
+    func testMelodyIsSingableAndInKey() {
+        for t in Synth.Timbre.allCases {
+            let song = Synth.song(t)
+            let scale = Set(Synth.scale(for: t).map { (($0 % 12) + 12) % 12 })
+            XCTAssertEqual(song.arp.count, 8)
+            var lastEnd = -1
+            for n in song.melody {
+                let pc = ((n.semi % 12) + 12) % 12
+                XCTAssert(scale.contains(pc), "\(t) bar \(n.bar): note \(n.semi) is outside the merge scale")
+                XCTAssert(n.bar < song.bars && n.slot >= 0 && n.length > 0 && n.slot + n.length <= 8, "\(t) note leaves its bar")
+                let start = n.bar * 8 + n.slot
+                XCTAssertGreaterThanOrEqual(start, lastEnd, "\(t) bar \(n.bar): overlapping melody notes")
+                lastEnd = start + n.length
+                // No semitone rub against the bar's chord.
+                let c = song.chords[n.bar]
+                for tone in [c.root, c.root + (c.minor ? 3 : 4), c.root + 7].map({ $0 % 12 }) {
+                    let d = abs(pc - tone)
+                    XCTAssert(d != 1 && d != 11, "\(t) bar \(n.bar): note \(pc) rubs against chord tone \(tone)")
+                }
+                XCTAssert((-5...19).contains(n.semi), "\(t) melody leaves its comfortable range")
+            }
+            XCTAssertEqual(lastEnd, song.bars * 8, "\(t) melody should fill the loop to its end")
+        }
+    }
+
+    func testMusicSitsUnderTheMergeChimes() {
+        func rms(_ s: ArraySlice<Float>) -> Double { (s.reduce(0.0) { $0 + Double($1 * $1) } / Double(s.count)).squareRoot() }
+        for t in Synth.Timbre.allCases {
+            let music = Synth.music(t)
+            let chime = Synth.mergeNote(chain: 1, timbre: t)
+            let chimeRMS = rms(chime.prefix(Int(0.12 * Synth.sampleRate)))
+            XCTAssertLessThan(rms(music[...]), chimeRMS, "\(t) music would mask the merge chimes")
+            // Steady: no bar much louder than the others.
+            let barLen = music.count / Synth.song(t).bars
+            let bars = (0..<Synth.song(t).bars).map { rms(music[($0 * barLen)..<(($0 + 1) * barLen)]) }
+            XCTAssertLessThan(bars.max()! / bars.min()!, 2.0, "\(t) loudness jumps between bars: \(bars)")
+        }
     }
 }

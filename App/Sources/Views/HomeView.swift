@@ -47,7 +47,10 @@ struct HomeView: View {
             }
         }
         .toolbar(.hidden, for: .navigationBar)
-        .onAppear { bob = true }
+        .onAppear {
+            bob = true
+            SoundEngine.shared.playMusic(set: app.profile.lastSet)
+        }
     }
 
     private var modeButtons: some View {

@@ -17,6 +17,7 @@ struct SettingsView: View {
             }
             Section("声音与震动") {
                 Toggle("音效", isOn: Binding(get: { app.settings.sound }, set: { v in app.updateSettings { $0.sound = v } }))
+                Toggle("背景音乐", isOn: Binding(get: { app.settings.music }, set: { v in app.updateSettings { $0.music = v } }))
                 Toggle("震动反馈", isOn: Binding(get: { app.settings.haptics }, set: { v in app.updateSettings { $0.haptics = v } }))
                 Toggle("温柔模式（关闭危险心跳）", isOn: Binding(get: { app.settings.gentle }, set: { v in app.updateSettings { $0.gentle = v } }))
             }
@@ -42,7 +43,7 @@ struct SettingsView: View {
                 Button("重新查看玩法说明") { app.showTutorial = true }
             }
             Section {
-                Text("角色图片由玩家提供，仅供个人娱乐。所有音效与特效均为程序生成。")
+                Text("角色图片由玩家提供，仅供个人娱乐。所有音乐、音效与特效均为程序生成。")
                     .font(.footnote).foregroundStyle(.secondary)
                 LabeledContent("版本", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0")
             }
