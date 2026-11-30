@@ -6,6 +6,14 @@ struct SettingsView: View {
     @State private var nickname = ""
     @State private var serverOK: Bool?
 
+    /// "1.0.0 (build 34)": the build number is the CI run that made the IPA.
+    static var version: String {
+        let info = Bundle.main.infoDictionary ?? [:]
+        let short = info["CFBundleShortVersionString"] as? String ?? "1.0"
+        guard let build = info["CFBundleVersion"] as? String, build != "1" else { return short }
+        return "\(short) (build \(build))"
+    }
+
     var body: some View {
         Form {
             Section("玩家") {
@@ -45,7 +53,7 @@ struct SettingsView: View {
             Section {
                 Text("角色图片由玩家提供，仅供个人娱乐。所有音乐、音效与特效均为程序生成。")
                     .font(.footnote).foregroundStyle(.secondary)
-                LabeledContent("版本", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0")
+                LabeledContent("版本", value: Self.version)
             }
         }
         .scrollContentBackground(.hidden)
