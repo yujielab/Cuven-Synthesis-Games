@@ -66,18 +66,34 @@ public enum Synth {
     public static func note(_ f: Double, timbre: Timbre, length: Double? = nil) -> [Float] {
         // Long enough for each timbre's decay to fade out naturally.
         let length = length ?? (timbre == .bell ? 0.7 : timbre == .musicBox ? 0.55 : 0.45)
-        return render(length, peak: 0.8) { t in
-            switch timbre {
-            case .musicBox:
-                return exp(-t * 7) * (0.55 * sin(2 * .pi * f * t) + 0.25 * sin(2 * .pi * f * 2 * t) * exp(-t * 6)
-                                      + 0.12 * sin(2 * .pi * f * 3.01 * t) * exp(-t * 14))
-            case .marimba:
-                return exp(-t * 9) * (0.7 * sin(2 * .pi * f * t) + 0.2 * sin(2 * .pi * f * 3.9 * t) * exp(-t * 30))
-            case .bell:
-                // Clear fundamental with a short, soft inharmonic shimmer (keeps the scale in tune).
-                return exp(-t * 5) * (0.62 * sin(2 * .pi * f * t) + 0.14 * sin(2 * .pi * f * 2.76 * t) * exp(-t * 12)
-                                      + 0.08 * sin(2 * .pi * f * 5.4 * t) * exp(-t * 20) + 0.12 * sin(2 * .pi * f * 2 * t) * exp(-t * 6))
-            }
+        return render(length, peak: 0.8) { (t: Double) -> Double in voice(f, timbre, t) }
+    }
+
+    /// One partial: amplitude * sin(2πft) * exp(-decay t).
+    @inline(__always) static func partial(_ amp: Double, _ f: Double, _ t: Double, decay: Double = 0) -> Double {
+        let phase: Double = 2 * Double.pi * f * t
+        let env: Double = decay > 0 ? exp(-t * decay) : 1
+        return amp * sin(phase) * env
+    }
+
+    static func voice(_ f: Double, _ timbre: Timbre, _ t: Double) -> Double {
+        switch timbre {
+        case .musicBox:
+            var v: Double = partial(0.55, f, t)
+            v += partial(0.25, f * 2, t, decay: 6)
+            v += partial(0.12, f * 3.01, t, decay: 14)
+            return exp(-t * 7) * v
+        case .marimba:
+            var v: Double = partial(0.7, f, t)
+            v += partial(0.2, f * 3.9, t, decay: 30)
+            return exp(-t * 9) * v
+        case .bell:
+            // Clear fundamental with a short, soft inharmonic shimmer (keeps the scale in tune).
+            var v: Double = partial(0.62, f, t)
+            v += partial(0.14, f * 2.76, t, decay: 12)
+            v += partial(0.08, f * 5.4, t, decay: 20)
+            v += partial(0.12, f * 2, t, decay: 6)
+            return exp(-t * 5) * v
         }
     }
 
@@ -93,69 +109,90 @@ public enum Synth {
         }
     }
 
+    @inline(__always) static func attack(_ t: Double, _ seconds: Double) -> Double { min(t / seconds, 1) }
+    @inline(__always) static func decay(_ t: Double, _ rate: Double) -> Double { exp(-t * rate) }
+    /// Sine whose frequency glides linearly: f0 + slope * t.
+    @inline(__always) static func glide(_ f0: Double, _ slope: Double, _ t: Double) -> Double {
+        let f: Double = f0 + slope * t
+        return sin(2 * Double.pi * f * t)
+    }
+
     public static func effect(_ e: Effect) -> [Float] {
         var noise = Noise()
         let p = peak(e)
         switch e {
         case .drop:
-            return render(0.2, peak: p) { t in exp(-t * 30) * sin(2 * .pi * (380 - 700 * t) * t) }
+            return render(0.2, peak: p) { (t: Double) -> Double in decay(t, 30) * glide(380, -700, t) }
         case .land:
-            return render(0.16, peak: p) { t in exp(-t * 45) * (0.7 * sin(2 * .pi * 140 * t) + 0.25 * noise.next()) }
+            return render(0.16, peak: p) { (t: Double) -> Double in
+                let body: Double = partial(0.7, 140, t) + 0.25 * noise.next()
+                return decay(t, 45) * body
+            }
         case .tap:
-            return render(0.09, peak: p) { t in exp(-t * 70) * sin(2 * .pi * 1200 * t) }
+            return render(0.09, peak: p) { (t: Double) -> Double in partial(1, 1200, t, decay: 70) }
         case .tick:
-            return render(0.075, peak: p) { t in exp(-t * 90) * sin(2 * .pi * 1800 * t) }
+            return render(0.075, peak: p) { (t: Double) -> Double in partial(1, 1800, t, decay: 90) }
         case .swap:
-            return render(0.26, peak: p) { t in exp(-t * 18) * sin(2 * .pi * (600 + 900 * t) * t) }
+            return render(0.26, peak: p) { (t: Double) -> Double in decay(t, 18) * glide(600, 900, t) }
         case .capture:
             let a = freq(7), b = freq(14)
-            return render(0.55, peak: p) { t in
+            return render(0.55, peak: p) { (t: Double) -> Double in
                 let second = t >= 0.09
-                let f = second ? b : a
-                let tt = second ? t - 0.09 : t
-                return min(tt / 0.003, 1) * exp(-tt * 9) * (0.6 * sin(2 * .pi * f * t) + 0.2 * sin(4 * .pi * f * t))
+                let f: Double = second ? b : a
+                let tt: Double = second ? t - 0.09 : t
+                let body: Double = partial(0.6, f, t) + partial(0.2, f * 2, t)
+                return attack(tt, 0.003) * decay(tt, 9) * body
             }
         case .bubble:
-            return render(0.34, peak: p) { t in exp(-t * 14) * sin(2 * .pi * (500 + 450 * sin(min(t * 9, .pi / 2))) * t) }
+            return render(0.34, peak: p) { (t: Double) -> Double in
+                let wobble: Double = 450 * sin(min(t * 9, Double.pi / 2))
+                return decay(t, 14) * partial(1, 500 + wobble, t)
+            }
         case .skill:
-            return render(0.75, peak: p) { t in
-                min(t / 0.02, 1) * exp(-t * 5) * (0.35 * sin(2 * .pi * (300 + 750 * t) * t) + 0.12 * noise.next())
+            return render(0.75, peak: p) { (t: Double) -> Double in
+                let body: Double = 0.35 * glide(300, 750, t) + 0.12 * noise.next()
+                return attack(t, 0.02) * decay(t, 5) * body
             }
         case .overflow:
-            return render(0.6, peak: p) { t in exp(-t * 6) * (0.4 * sin(2 * .pi * (700 - 450 * t) * t) + 0.15 * noise.next()) }
+            return render(0.6, peak: p) { (t: Double) -> Double in
+                let body: Double = 0.4 * glide(700, -450, t) + 0.15 * noise.next()
+                return decay(t, 6) * body
+            }
         case .hero:
             let parts: [(Double, Double)] = [(0, 0), (4, 0.1), (7, 0.2), (12, 0.32)]
-            return render(1.6, peak: p) { t in
-                var v = 0.0
+            return render(1.6, peak: p) { (t: Double) -> Double in
+                var v: Double = 0
                 for (s, start) in parts where t >= start {
-                    let tt = t - start
-                    let f = freq(s - 12)
-                    v += min(tt / 0.01, 1) * exp(-tt * 3.5) * (0.35 * sin(2 * .pi * f * tt) + 0.12 * sin(4 * .pi * f * tt))
+                    let tt: Double = t - start
+                    let f: Double = freq(s - 12)
+                    let body: Double = partial(0.35, f, tt) + partial(0.12, f * 2, tt)
+                    v += attack(tt, 0.01) * decay(tt, 3.5) * body
                 }
                 return v
             }
         case .crown:
-            return render(1.8, peak: p) { t in arpeggio(t, [0, 4, 7, 11, 14], step: 0.07, decay: 3.5) }
+            return render(1.8, peak: p) { (t: Double) -> Double in arpeggio(t, [0, 4, 7, 11, 14], step: 0.07, decay: 3.5) }
         case .turn:
-            return render(0.4, peak: p) { t in
+            return render(0.4, peak: p) { (t: Double) -> Double in
                 let second = t >= 0.1
-                let tt = second ? t - 0.1 : t
-                return min(tt / 0.003, 1) * exp(-tt * 20) * sin(2 * .pi * freq(second ? 7 : 0) * tt)
+                let tt: Double = second ? t - 0.1 : t
+                let f: Double = freq(second ? 7 : 0)
+                return attack(tt, 0.003) * partial(1, f, tt, decay: 20)
             }
         case .win:
-            return render(1.9, peak: p) { t in arpeggio(t, [0, 4, 7, 12, 16, 19, 24], step: 0.09, decay: 4.5) }
+            return render(1.9, peak: p) { (t: Double) -> Double in arpeggio(t, [0, 4, 7, 12, 16, 19, 24], step: 0.09, decay: 4.5) }
         case .lose:
-            return render(1.6, peak: p) { t in arpeggio(t, [-5, -9, -12, -17], step: 0.16, decay: 4.5) }
+            return render(1.6, peak: p) { (t: Double) -> Double in arpeggio(t, [-5, -9, -12, -17], step: 0.16, decay: 4.5) }
         }
     }
 
-    static func arpeggio(_ t: Double, _ semis: [Double], step: Double, decay: Double) -> Double {
-        var v = 0.0
+    static func arpeggio(_ t: Double, _ semis: [Double], step: Double, decay rate: Double) -> Double {
+        var v: Double = 0
         for (i, s) in semis.enumerated() {
-            let start = Double(i) * step
+            let start: Double = Double(i) * step
             guard t >= start else { continue }
-            let tt = t - start
-            v += min(tt / 0.004, 1) * exp(-tt * decay) * sin(2 * .pi * freq(s) * tt)
+            let tt: Double = t - start
+            v += attack(tt, 0.004) * partial(1, freq(s), tt, decay: rate)
         }
         return v
     }
