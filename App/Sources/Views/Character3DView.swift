@@ -69,8 +69,11 @@ private struct FigureStageView: View {
     let autoSpin: Bool
     let celebrate: Bool
 
-    /// The 3D scene is built: the 2D pictures fade out.
+    /// SceneKit has drawn its first frames: the 2D pictures fade out.
     @State private var ready = false
+    /// The SceneKit view is created a moment after the stage appears, so the first frames always
+    /// show the 2D pictures (SceneKit's first start-up in a process can take a while).
+    @State private var armed = false
     /// Rendering only runs while the view is on screen.
     @State private var onScreen = false
 
@@ -86,7 +89,7 @@ private struct FigureStageView: View {
             ZStack {
                 FigurePlaceholder(characters: characters, size: geo.size)
                     .opacity(ready ? 0 : 1)
-                if !characters.isEmpty {
+                if armed && !characters.isEmpty {
                     FigureSceneView(characters: characters,
                                     interactive: interactive,
                                     autoSpin: autoSpin,
@@ -102,6 +105,10 @@ private struct FigureStageView: View {
         .animation(.easeInOut(duration: 0.3), value: ready)
         .onAppear { onScreen = true }
         .onDisappear { onScreen = false }
+        .task {
+            try? await Task.sleep(for: .milliseconds(300))
+            armed = true
+        }
     }
 }
 
@@ -241,6 +248,8 @@ private final class FigureStage: NSObject, UIGestureRecognizerDelegate {
     private var pan: UIPanGestureRecognizer?
     private var tap: UITapGestureRecognizer?
     private var displayLink: CADisplayLink?
+    /// Reports when SceneKit has really drawn the figures (the view holds its delegate weakly).
+    private var frameWatcher: FrameWatcher?
 
     // Turning state shared by every figure (radians about Y). Kept here rather than read back
     // from the nodes, because SceneKit may report an equivalent but differently split rotation.
@@ -332,8 +341,10 @@ private final class FigureStage: NSObject, UIGestureRecognizerDelegate {
             view.isPlaying = false
             view.rendersContinuously = false
             view.onLayout = nil
+            view.delegate = nil
             view.scene = nil
         }
+        frameWatcher = nil
         figures.removeAll()
     }
 
@@ -456,7 +467,15 @@ private final class FigureStage: NSObject, UIGestureRecognizerDelegate {
         shownAngle = .nan
         applyAngle()
         applyIdleMotion()
-        announceReady()
+        // The 2D pictures stay until SceneKit has actually drawn the figures: never an empty frame,
+        // even when the first render in the process is slow.
+        let watcher = FrameWatcher { [weak self] in
+            Task { @MainActor in
+                self?.announceReady()
+            }
+        }
+        frameWatcher = watcher
+        view?.delegate = watcher
     }
 
     /// A model is missing or did not load: keep the 2D pictures and stop rendering.
@@ -466,14 +485,10 @@ private final class FigureStage: NSObject, UIGestureRecognizerDelegate {
     }
 
     private func announceReady() {
-        Task { [weak self] in
-            // A couple of frames so the first 3D picture is drawn before the cross-fade.
-            try? await Task.sleep(for: .milliseconds(80))
-            guard let self else { return }
-            self.announced = true
-            self.onReady?()
-            self.scheduleCelebrationIfNeeded()
-        }
+        guard !announced, built else { return }
+        announced = true
+        onReady?()
+        scheduleCelebrationIfNeeded()
     }
 
     private func scheduleCelebrationIfNeeded() {
@@ -698,6 +713,27 @@ private final class FigureStage: NSObject, UIGestureRecognizerDelegate {
         }
         let moved: CGPoint = pan.translation(in: pan.view)
         return abs(moved.x) > abs(moved.y) * 1.2
+    }
+}
+
+/// Counts frames SceneKit has rendered (on its render thread) and reports, once, when the
+/// figures have really been drawn.
+private nonisolated final class FrameWatcher: NSObject, SCNSceneRendererDelegate {
+    private let lock = NSLock()
+    private var frames = 0
+    private let onDrawn: @Sendable () -> Void
+
+    init(onDrawn: @escaping @Sendable () -> Void) {
+        self.onDrawn = onDrawn
+        super.init()
+    }
+
+    func renderer(_ renderer: any SCNSceneRenderer, didRenderScene scene: SCNScene, atTime time: TimeInterval) {
+        lock.lock()
+        frames += 1
+        let report: Bool = frames == 2
+        lock.unlock()
+        if report { onDrawn() }
     }
 }
 
